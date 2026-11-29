@@ -382,7 +382,7 @@ refused "a volume bound to /" "DriverOpts" as jane docker compose -p ygc-jane -f
 refused "a bridge onto the host's" "Options" as jane docker compose -p ygc-jane -f "$(hostile netopts '    networks: [evil]\nnetworks:\n  evil:\n    driver_opts: {com.docker.network.bridge.name: docker0}' '' net)" up -d
 
 say "== A builder is reached only by buildctl dial-stdio"
-# The assessment's C-2: an ordinary exec in the privileged builder was root on the host.
+# An ordinary exec in the privileged builder was root on the host.
 refused "an exec in a privileged builder" "it's privileged" as jane docker exec ygc-builder-privileged id
 refused "dial-stdio in a privileged builder" "it's privileged" as jane docker exec -i ygc-builder-privileged buildctl dial-stdio
 refused "dial-stdio in a builder under no-new-privileges" 'option "no-new-privileges" isn' as jane docker exec -i ygc-builder-nnp buildctl dial-stdio
@@ -455,7 +455,7 @@ status "an endpoint YorvoGate doesn't know" 403 jane GET /v1.56/containers/ygc-j
 status "BuildKit's gRPC" 403 jane POST /v1.56/grpc
 status "a build" 403 jane POST /v1.56/build
 status "the swarm" 403 jane GET /v1.56/swarm
-# C-1 (the assessment of 0.1.0): Docker reads a form body's parameters over the query YorvoGate checked.
+# Docker reads a form body's parameters over the query YorvoGate checked.
 # The query is a pull of jane's own; the body an import named as a shared image, and a pull into blog's.
 ctype=application/x-www-form-urlencoded
 status "an import smuggled in a form body" 415 jane POST "/v1.56/images/create?fromImage=ygc-jane/app&tag=1" "fromImage=&fromSrc=http://127.0.0.1:9/rootfs.tar&repo=alpine&tag=yorvogate-import"

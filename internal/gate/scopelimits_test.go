@@ -588,7 +588,7 @@ func TestAScopesSocketAcceptsItsLimit(t *testing.T) {
 }
 
 // limits.connections bounds scoped listeners only: with every one of its connections a scope's, a
-// trusted listener's request and the admin listener's /readyz are answered (R1, 0.4-d2's review).
+// trusted listener's request and the admin listener's /readyz are answered.
 func TestTheTotalBoundsScopedListenersOnly(t *testing.T) {
 	d := startDocker(t)
 

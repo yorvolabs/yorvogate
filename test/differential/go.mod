@@ -1,4 +1,4 @@
-// The differential suite (0.3-f): YorvoGate's gate in front of Docker's own API server code, with
+// The differential suite: YorvoGate's gate in front of Docker's own API server code, with
 // recording backends. Its own module, so moby's daemon never enters YorvoGate's go.mod, its
 // govulncheck or its SBOM. moby is pinned at the commit of the Engine CI installs (README.md).
 module github.com/yorvolabs/yorvogate/test/differential

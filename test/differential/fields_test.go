@@ -11,7 +11,7 @@ import (
 )
 
 // The checked fields each attack sets to a refused value, by endpoint and attack name: a field the
-// gate says it checks has a request that shows the check refusing (0.3-e, C1).
+// gate says it checks has a request that shows the check refusing.
 var attackFields = map[string][]string{
 	"container.create/privileged":                          {"HostConfig"},
 	"container.create/the host's /":                        {"HostConfig.Binds"},

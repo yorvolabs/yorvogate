@@ -81,7 +81,7 @@ func TestEveryEndpointHasABaseAndAnAttack(t *testing.T) {
 }
 
 // What Docker makes of a base that creates or names an object is the scope's: its name under the
-// scope's prefixes or image namespace, its owner label, as the gate booked it (O1).
+// scope's prefixes or image namespace, its owner label, as the gate booked it.
 func TestDockerMakesTheScopesOwn(t *testing.T) {
 	s := newSuite(t)
 

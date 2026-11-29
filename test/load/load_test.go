@@ -1,4 +1,4 @@
-// Package load is the roadmap's load test (0.4-d): one scope opening 1,000 slow uploads, or 1,000
+// Package load is the load test: one scope opening 1,000 slow uploads, or 1,000
 // connections that send nothing, doesn't move another scope's p99 latency for GET /containers/json
 // by more than 20% or 5 ms, whichever is larger (10 ms for slow uploads on a token listener, below).
 // It runs the built gate (YGL_GATE, bin/yorvogate) in

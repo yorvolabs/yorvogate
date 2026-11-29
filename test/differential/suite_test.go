@@ -141,7 +141,7 @@ func TestWhatDockerReadsIsWhatTheGateDecided(t *testing.T) {
 		t.Errorf("the gate's scopes changed:\nbefore %s\nafter  %s", before, after)
 	}
 
-	// What became of each class of variant (O2: one mostly forwarded and refused by Docker is one
+	// What became of each class of variant (one mostly forwarded and refused by Docker is one
 	// the gate should refuse itself)
 	names := make([]string, 0, len(classes))
 	for c := range classes {

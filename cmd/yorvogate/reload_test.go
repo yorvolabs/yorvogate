@@ -729,7 +729,7 @@ func takenTCP(t *testing.T) string {
 	return l.Addr().String()
 }
 
-// A reload opens every listener it names, or isn't taken (R4): a listener added, or one moved, to
+// A reload opens every listener it names, or isn't taken: a listener added, or one moved, to
 // an address that can't be opened refuses the reload; every running listener stays open, the
 // running configuration in effect, the refusal counted.
 func TestAReloadThatCantOpenAListenerIsRefused(t *testing.T) {

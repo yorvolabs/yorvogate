@@ -109,7 +109,7 @@ jobs:
         run: test/conformance/run.sh
       - name: The gate's logs are the log schema's, and carry the codes the attacks call for
         run: docker compose -f compose.dev.yaml run --rm -T -e YGC_LOGS=/src/test/conformance/out go go test -count=1 -run TestConformanceLogs ./cmd/yorvogate/
-      # The roadmap's load test (0.4-d): one scope's 1,000 slow uploads, or 1,000 connections that send
+      # The load test: one scope's 1,000 slow uploads, or 1,000 connections that send
       # nothing, don't move another's p99; on one leg (what it measures isn't the store's or the
       # daemon's), against the gate the suite ran
       - name: Set up Go (the load test's and the benchmark's)
