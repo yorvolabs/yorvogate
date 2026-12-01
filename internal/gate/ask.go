@@ -140,5 +140,5 @@ func (g *Gate) keyOf(r *http.Request, d *scoped, policy string, checked []byte, 
 	// What the registry's credentials are counts too: an approval to pull is for those credentials.
 	auth := headers.Get("X-Registry-Auth")
 
-	return requestKey(g.listener.Name, policy, d.scope.Name, r.Method, d.req.Endpoint.Name, d.path, d.query.Encode()+"\x00"+auth, checked)
+	return requestKey(g.approvals.secret, g.listener.Name, policy, d.scope.Name, r.Method, d.req.Endpoint.Name, d.path, d.query.Encode()+"\x00"+auth, checked)
 }

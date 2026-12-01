@@ -15,7 +15,7 @@
     "state": {"enum": ["pending", "approved", "denied", "used", "expired"], "x-list": "closed"},
     "asked": {"type": "string", "format": "date-time"},
     "expires": {"type": "string", "format": "date-time", "description": "Until when it may be answered; once approved, until when the approval may be used."},
-    "request_key": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The SHA-256 of what YorvoGate would forward, as the log's approval_key."},
+    "request_key": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The HMAC-SHA-256, under a secret of the running process, of what YorvoGate would forward, as the log's approval_key."},
     "effects": {
       "type": "object",
       "additionalProperties": true,

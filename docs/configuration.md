@@ -391,7 +391,7 @@ Only a container's create and update, and a pull, are ever asked. Everything els
 - **Too many:** a scope has at most `pending` asks waiting, and YorvoGate 256 in all. One more is refused (429, `approval.too-many`, `Retry-After`).
 - The same request sent again while its ask waits is the same ask, not a new one. A held request counts in its scope's `limits.requests`.
 
-**What's approved is one request, byte for byte.** An ask is for its request's key: the SHA-256 of what YorvoGate would forward to Docker (the listener, its policy, the scope, the method, endpoint, path, query and registry credentials, and the body YorvoGate re-encodes from the checked request), each field given with its length. So:
+**What's approved is one request, byte for byte.** An ask is for its request's key: the HMAC-SHA-256 of what YorvoGate would forward to Docker (the listener, its policy, the scope, the method, endpoint, path, query and registry credentials, and the body YorvoGate re-encodes from the checked request), each field given with its length, under a secret YorvoGate makes at random when it starts and never writes anywhere. A key logged or shown can't be recomputed from what's known of a request, so it says nothing of its registry credentials. So:
 
 - an approval runs only that request. Another body byte, query parameter, path, scope or listener is another ask;
 - **it runs once.** It's used as the request is forwarded, before Docker answers. If Docker then fails, a new approval is needed;
