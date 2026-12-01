@@ -157,6 +157,30 @@ func TestApprovalsDefaultsAndWidening(t *testing.T) {
 		t.Errorf("set: %v %v %v", l.Hold(), l.Lifetime(), l.Pending())
 	}
 
+	// The bounds themselves are valid
+	edges, err := Parse([]byte(asking("    approvable: {capabilities: [NET_ADMIN]}\n    approvals: {hold: 60s, lifetime: 1m, pending: 1}\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if l := edges.Listeners[0]; l.Hold() != time.Minute || l.Lifetime() != time.Minute || l.Pending() != 1 {
+		t.Errorf("edges: %v %v %v", l.Hold(), l.Lifetime(), l.Pending())
+	}
+
+	if DefaultHold != 30*time.Second || DefaultLifetime != 10*time.Minute || DefaultPending != 4 {
+		t.Errorf("defaults: %v %v %v", DefaultHold, DefaultLifetime, DefaultPending)
+	}
+
+	// What approvable doesn't name stays the listener's: its limits aren't lifted
+	capsOnly, err := Parse([]byte(asking("    approvable: {capabilities: [NET_ADMIN]}\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if containers, pulls := capsOnly.Listeners[0].Widened(); containers.MaxMemory != 1073741824 || containers.MaxPids != 256 || len(pulls.Registries) != 1 || pulls.Allows("docker.io") {
+		t.Errorf("widened by capabilities only: %+v %v", containers, pulls.Registries)
+	}
+
 	plain, err := Parse([]byte(asking("")))
 	if err != nil {
 		t.Fatal(err)
