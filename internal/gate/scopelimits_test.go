@@ -636,7 +636,7 @@ func TestTheTotalBoundsScopedListenersOnly(t *testing.T) {
 
 	log, _ := checkedLog(t)
 	ops := serve(New(trusted, trusted.Listeners[0], NewUpstream(trusted, log), Registry(trusted), readDefaults(trusted), NewSpool(trusted), log))
-	admin := serve(Admin(NewLive(c, "sha"), NewMetrics(false), readDefaults(c), Registry(c), NewSpool(c)))
+	admin := serve(Admin(NewLive(c, "sha"), NewMetrics(false), readDefaults(c), Registry(c), NewSpool(c), nil))
 
 	for name, path := range map[string]string{ops: "/v1.56/version", admin: "/readyz"} {
 		conn := dial(t, name)

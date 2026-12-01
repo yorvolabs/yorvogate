@@ -10,6 +10,8 @@
 #   ... talk to "$SOCKETS/NAME.sock" ...
 #   sandbox_stop                       # kill serve (trap it)
 # YORVOGATE overrides the binary (default /yorvogate/yorvogate, as the suite mounts it).
+# sandbox_listener (optional) adds lines to the listener (indented four spaces: approvable, approvals),
+# and sandbox_config top-level keys (admin), before sandbox_start.
 
 # sandbox_scope writes a scope file (mode 600, as a real one is).
 sandbox_scope() {
@@ -33,6 +35,8 @@ listeners:
     mode: scoped
     scopes: $_dir/scopes
 EOF
+	if [ -n "${sandbox_listener:-}" ]; then printf '%s\n' "$sandbox_listener" >> "$_dir/yorvogate.yaml"; fi
+	if [ -n "${sandbox_config:-}" ]; then printf '%s\n' "$sandbox_config" >> "$_dir/yorvogate.yaml"; fi
 	without_lsm "$_dir/yorvogate.yaml"
 
 	${YORVOGATE:-/yorvogate/yorvogate} serve --config "$_dir/yorvogate.yaml" 2> "$_dir/yorvogate.log" &

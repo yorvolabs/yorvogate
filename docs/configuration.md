@@ -49,6 +49,10 @@ listeners:                              # at least one
       protected_images: [registry.example.com/tenants/]
     pulls:                              # the registries and platforms scopes' pulls may reach (below)
       registries: [docker.io, registry.example.com]
+    # approvable:                       # what a person may approve beyond the above (see Asking a person)
+    #   capabilities: [NET_ADMIN]
+    #   max_memory: 4294967296
+    # approvals: {hold: 30s, lifetime: 10m, pending: 4}
 
   - name: sites                         # each scope on a socket of its own, instead of an address
     scope_sockets: /run/yorvogate/sites # <scope>.sock for each valid scope file
@@ -335,6 +339,91 @@ listeners:
 
 `limits` on a scoped listener changes with a [reload](#reloading-the-configuration): a lowered limit applies to the next request, and those in flight finish. The top level's needs a restart.
 
+## Asking a person
+
+A scoped listener may let a person approve, one request at a time, what its policy refuses: a capability such as `NET_ADMIN`, more memory or processes than `max_memory` and `max_pids`, or a pull from a registry `pulls` doesn't list. An agent meets needs a static policy didn't foresee. Asking keeps the policy as it is for everyone, and lets one request through, once, after a person has seen what it does.
+
+```yaml
+version: 1
+upstream: unix:///var/run/docker.sock
+state_file: /var/lib/yorvogate/state.json
+listeners:
+  - name: sandbox
+    address: unix:///run/yorvogate/sandbox.sock
+    socket_group: agents
+    mode: scoped
+    scopes: /etc/yorvogate/agents
+    containers: {capabilities: [], max_memory: 1073741824, max_pids: 256}
+    pulls: {registries: [ghcr.io]}
+    approvable:                     # what a person may approve beyond the policy above
+      capabilities: [NET_ADMIN, NET_RAW]
+      max_memory: 8589934592        # a memory limit up to this, on approval
+      max_pids: 4096
+      registries: [docker.io]       # pulls from here, on approval
+    approvals:
+      hold: 30s                     # how long a request waits for an answer (0s to 60s; 30s by default)
+      lifetime: 10m                 # how long an ask, and then its approval, lasts (1m to 1h; 10m by default)
+      pending: 4                    # a scope's asks waiting at once (1 to 16; 4 by default)
+admin:
+  address: unix:///run/yorvogate/admin.sock   # approvals need the admin listener on a unix socket
+  socket_group: approvers                      # who may approve: whoever may connect to it
+```
+
+**What may be approved: `approvable`, a second policy, wider and bounded.** A request that breaks the listener's policy but keeps within `approvable` is asked. Anything beyond `approvable` is refused, as without it, and nothing is asked. A request with any other problem (privileged, a host path or namespace, a device, another scope's object, a security option, a mount, a network…) is refused without asking, even if its other problems are approvable: a person is never asked to approve half a request.
+
+- `capabilities` (optional): capabilities that may be added on approval. Only these can ever be approvable, each because what it gives stays in the container's own namespaces and cgroup: `NET_ADMIN`, `NET_RAW`, `NET_BROADCAST`, `IPC_LOCK`, `SYS_NICE`, `SYS_RESOURCE`, `LINUX_IMMUTABLE`. Any other (`SYS_ADMIN`, `SYS_PTRACE`, `SYS_MODULE`, `SYS_TIME`, and any a newer kernel adds) can never be approved, and `check` refuses it. One `containers.capabilities` allows already is refused too.
+- `max_memory`, `max_pids` (optional): the largest limits on approval. Each needs the listener's own (`containers.max_memory`, `containers.max_pids`), and must be above it. A limit is still required: a container without one is refused, not asked.
+- `registries` (optional): registries a pull may reach on approval, besides `pulls.registries`.
+
+Only a container's create and update, and a pull, are ever asked. Everything else is allowed or refused as without `approvable`.
+
+**An ask.** The answer to an asked request is a refusal (403, `approval.pending`) with the ask's id, after waiting up to `hold` for an answer:
+
+```
+{"message": "yorvogate: this request needs a person's approval (ask 4zq…): container.create: adding the capability NET_ADMIN isn't allowed (allowed: none)", "code": "approval.pending", "refusal_version": 1,
+ "problems": [{"code": "policy.capability", "in": "body", "field": "HostConfig.CapAdd[0]", "allowed": {"kind": "unset"}, "message": "…"}],
+ "approval": {"id": "4zq…", "state": "pending", "expires": "2026-12-04T10:20:00Z"}}
+```
+
+- **Approved within the hold:** the request runs, and its client sees Docker's answer as for any request.
+- **Approved later:** send the same request again, within `lifetime`. It runs once.
+- **Denied:** 403, `approval.denied`. The same request is denied again until the ask expires.
+- **Too many:** a scope has at most `pending` asks waiting, and YorvoGate 256 in all. One more is refused (429, `approval.too-many`, `Retry-After`).
+- The same request sent again while its ask waits is the same ask, not a new one. A held request counts in its scope's `limits.requests`.
+
+**What's approved is one request, byte for byte.** An ask is for its request's key: the SHA-256 of what YorvoGate would forward to Docker (the listener, its policy, the scope, the method, endpoint, path, query and registry credentials, and the body YorvoGate re-encodes from the checked request), each field given with its length. So:
+
+- an approval runs only that request. Another body byte, query parameter, path, scope or listener is another ask;
+- **it runs once.** It's used as the request is forwarded, before Docker answers. If Docker then fails, a new approval is needed;
+- a request approved while it waits is decided again before it runs, and runs only if it would forward exactly what was approved. Docker's state can change in the meantime (a network removed, a name taken): then it's asked again;
+- a [reload](#reloading-the-configuration) that changes a listener's policy (its `containers`, `pulls`, `approvable` or `approvals`) expires the listener's asks and approvals. A restart forgets them all: they're kept in memory only, and never in the state file.
+
+**What a person sees: the request's effects, never its command.** An ask says what the request asks beyond the policy, decoded from Docker's own types, and the rest of what it does:
+
+```
+{"approval_version": 1, "id": "4zq…", "listener": "sandbox", "scope": "agent-17", "endpoint": "container.create", "state": "pending",
+ "asked": "…", "expires": "…", "request_key": "9c1…",
+ "effects": {"asks": [{"kind": "capability.add", "value": "NET_ADMIN", "field": "HostConfig.CapAdd[0]", "policy": "capabilities allowed: none"}],
+             "context": {"container": "agent-17-tools", "image": "python:3.13", "networks": ["agent-17_default"], "mounts": 1, "memory": 1073741824, "pids": 256, "host_access": false},
+             "summary": "Creates the container agent-17-tools of scope agent-17 (image python:3.13), with the capability NET_ADMIN. No host access; 1 mounts of its own; networks agent-17_default."}}
+```
+
+`asks` kinds are `capability.add`, `limit.memory`, `limit.pids` and `registry.pull`. An environment, a command, an entrypoint, labels and registry credentials are never shown, not even in part. The format is [`yorvogate-approval.v1.schema.json`](../schemas/yorvogate-approval.v1.schema.json), open for additions.
+
+**Who approves: whoever may connect to the admin listener's unix socket.** Asks are listed and answered on it, never on a listener a scope reaches, so an agent can't approve its own requests: a scope's container can't mount a host path, the admin socket's included. `check` refuses `approvable` on a listener when the admin listener isn't on a unix socket (a TCP one, even on loopback, any local process could reach).
+
+```
+yorvogate approvals list                        # the asks waiting, and those approved and not yet used
+yorvogate approvals show 4zq…                   # one, with its effects
+yorvogate approvals approve 4zq… --by "Ana"     # or deny
+```
+
+With `--json`, the command prints what the socket answers. The socket's endpoints are `GET /approvals`, `GET /approvals/<id>` and `POST /approvals/<id>` with `{"decision": "approve" or "deny", "by": "<who>"}`. The user who answered, as the kernel names the socket's peer (`peer_uid`), is who decided. `by` (at most 128 characters) is a note beside it, never checked.
+
+**Logged:** each ask's events are `approval` lines, with `event` (`asked`, `shown`, `approved`, `denied`, `used`, `expired`, `too-many`), `listener`, `scope`, `endpoint`, `approval_id` and `approval_key`; `summary` when it's asked; `peer_uid` when it's shown for the first time, and with `approver_note` (the answer's `by`) when it's answered; `why` when a reload's policy change expired it. The time between `shown` and `approved` or `denied` is how long a person took to decide. A request run on an approval is logged `allowed` with its `approval_key`, and an asked one `refused` with its `approval_id`. `yorvogate_approvals_total` and `yorvogate_approvals_pending` count them.
+
+**What asking doesn't protect against:** a person who approves something harmful (`approvable` bounds what they can approve: choose it as the most you'd ever allow), an account that may connect to the admin socket (it may approve anything approvable), and what an approved image does once it runs (an ask names the image; it doesn't inspect it).
+
 ## Docker's defaults
 
 What a scope's container leaves unset, Docker fills in from its own configuration. So YorvoGate doesn't leave it to Docker:
@@ -491,7 +580,7 @@ Docker and Compose give a container 10 seconds to stop before they kill it. Keep
 
 ## Formats and versions
 
-The configuration and the scope files each say their format: `version: 1` (YAML) and `"version": 1` (JSON). YorvoGate refuses a version it doesn't read, so a file written for a newer format fails at once, saying so, instead of being half-understood. Each format has a JSON Schema, published with every release (`yorvogate-config.v1.schema.json`, `yorvogate-scope.v1.schema.json`; and for what YorvoGate gives, `yorvogate-scope-status.v1.schema.json` for the [scope status](#scope-status) answer, `yorvogate-refusal.v1.schema.json` for [a refusal](#what-a-refusal-says), `yorvogate-log.v1.schema.json` for [the log](#logs), `yorvogate-readiness.v1.schema.json` for [`/readyz`](#monitoring) and `yorvogate-version.v1.schema.json` for `yorvogate version --json`, the Docker API versions a build serves) and kept in [`schemas/`](../schemas): an orchestrator can check what it writes before YorvoGate reads it.
+The configuration and the scope files each say their format: `version: 1` (YAML) and `"version": 1` (JSON). YorvoGate refuses a version it doesn't read, so a file written for a newer format fails at once, saying so, instead of being half-understood. Each format has a JSON Schema, published with every release (`yorvogate-config.v1.schema.json`, `yorvogate-scope.v1.schema.json`; and for what YorvoGate gives, `yorvogate-scope-status.v1.schema.json` for the [scope status](#scope-status) answer, `yorvogate-refusal.v1.schema.json` for [a refusal](#what-a-refusal-says), `yorvogate-log.v1.schema.json` for [the log](#logs), `yorvogate-readiness.v1.schema.json` for [`/readyz`](#monitoring), `yorvogate-version.v1.schema.json` for `yorvogate version --json`, the Docker API versions a build serves, and `yorvogate-approval.v1.schema.json` for [an ask](#asking-a-person) on the admin socket) and kept in [`schemas/`](../schemas): an orchestrator can check what it writes before YorvoGate reads it.
 
 - Before 1.0, a change that breaks a format ships only in a minor release (0.4, 0.5), never in a patch release (0.3.1).
 - An old format keeps working for at least one minor release after its successor, with a warning from `yorvogate check` and in the logs.
@@ -527,6 +616,9 @@ A refusal that collects several problems (a container's, network's or volume's c
 
 | Code | Meaning |
 |---|---|
+| `approval.denied` | A person denied the request (the approval's id): the same request is denied until the ask expires. |
+| `approval.pending` | The request needs a person's approval (it keeps within what the listener's approvable allows): it's asked, by the approval's id. Once it's approved, send the same request again; it runs once. |
+| `approval.too-many` | The scope has as many asks waiting as the listener allows (approvals.pending), or the gate as many as it keeps: retry when one is answered (Retry-After). |
 | `auth.rejected` | No such scope, or not its credentials (token, certificate, socket or peer user). Every authentication failure has this code; its cause is only logged. |
 | `body.field-not-allowed` | A field of the body is set that a scope may not set. |
 | `body.invalid` | The body isn't one value of what Docker reads there. |
@@ -665,6 +757,8 @@ The optional `admin` listener answers an operator's monitoring, never Docker's A
 | `yorvogate_build_info` | gauge | `version`, `api_min`, `api_max` |
 | `yorvogate_config_reloads_total` | counter | `result` (`reloaded`, `refused`) |
 | `yorvogate_config_last_reload_success` | gauge | — (1 before any reload) |
+| `yorvogate_approvals_total` | counter | `listener`, `event` (`asked`, `shown`, `approved`, `denied`, `used`, `expired`, `too-many`): [asks for a person's approval](#asking-a-person) |
+| `yorvogate_approvals_pending` | gauge | — : asks waiting for an answer, every listener's |
 | `yorvogate_config_info` | gauge | `sha256`: the configuration file in effect |
 | `go_goroutines`, `go_memstats_heap_alloc_bytes`, `go_memstats_sys_bytes`, `go_gc_heap_goal_bytes`, `go_gc_gomemlimit_bytes` | gauge | — : Go's runtime, as Prometheus's Go client names them (the heap's live objects, what the runtime has from the system, the next collection's goal, `GOMEMLIMIT`) |
 
@@ -682,7 +776,7 @@ One JSON line per decision on standard error, in a published format ([schema](..
 {"time":"…","level":"WARN","msg":"refused","log_version":1,"request_id":"5ffb2dfacc1b6c5b769473a8fffb9d0a","source":"uid=1000","method":"POST","path":"/v1.56/containers/create","listener":"sites","scope":"jane","status":403,"code":"policy.capability","reason":"container.create jane-php-1: adding the capability SYS_ADMIN isn't allowed (allowed: NET_BIND_SERVICE, CHOWN)","decision_ms":1.9}
 ```
 
-- `msg`: `allowed` or `refused` for a decision, `auth failed` for why an authentication failed (below), `stream opened` and `stream closed` for a stream; `configuration reloaded` and `configuration not reloaded` for a [reload](#reloading-the-configuration), `stopping` and `stopped` for a [stop](#stopping).
+- `msg`: `allowed` or `refused` for a decision, `auth failed` for why an authentication failed (below), `stream opened` and `stream closed` for a stream; `configuration reloaded` and `configuration not reloaded` for a [reload](#reloading-the-configuration), `stopping` and `stopped` for a [stop](#stopping); `approval` for an ask's events ([asking a person](#asking-a-person)).
 - `request_id`: the request's ID, also in its answer's `X-Request-Id` header. A client's own `X-Request-Id` (1 to 64 of `A-Z a-z 0-9 . _ -`) is logged as `client_request_id`, so an orchestrator can find its operations. It's never the gate's ID, so one client can't make its lines look like another's.
 - `source`: where it came from. Over TCP, the peer's IP address and port. On a unix socket, `uid=<n>`, the connecting user as the kernel reports it.
 - `listener`, `method`, `path` (cut to 256 bytes), `endpoint`, `scope` (the authenticated scope), the headers that weren't forwarded (`headers_not_forwarded`, names only).

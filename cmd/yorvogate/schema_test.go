@@ -232,7 +232,7 @@ func TestTheSchemaReadsAliasesAsYorvoGateDoes(t *testing.T) {
 // marked (x-list: closed, its enum), and every open list marked (x-list: open, never an enum, so an
 // older schema doesn't refuse a newer value). Inputs' schemas stay closed.
 func TestTheOutputSchemasAreOpen(t *testing.T) {
-	for _, path := range []string{"../../schemas/yorvogate-scope-status.v1.schema.json", "../../schemas/yorvogate-log.v1.schema.json", "../../schemas/yorvogate-refusal.v1.schema.json", "../../schemas/yorvogate-readiness.v1.schema.json", "../../schemas/yorvogate-version.v1.schema.json"} {
+	for _, path := range []string{"../../schemas/yorvogate-scope-status.v1.schema.json", "../../schemas/yorvogate-log.v1.schema.json", "../../schemas/yorvogate-refusal.v1.schema.json", "../../schemas/yorvogate-readiness.v1.schema.json", "../../schemas/yorvogate-version.v1.schema.json", "../../schemas/yorvogate-approval.v1.schema.json"} {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)

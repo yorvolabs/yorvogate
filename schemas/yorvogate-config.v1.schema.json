@@ -80,8 +80,31 @@
             "connections": {"type": "integer", "minimum": 1, "maximum": 4096, "description": "Connections one scope may have open (default 64)."},
             "requests": {"type": "integer", "minimum": 1, "maximum": 4096, "description": "Requests one scope may have in flight, streams included (default 64)."}
           }
+        },
+        "approvable": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "A scoped listener's: what a person may approve beyond its policy (docs/configuration.md#asking-a-person). Each must be wider than the listener's own; needs the admin listener on a unix socket.",
+          "properties": {
+            "capabilities": {"type": "array", "items": {"enum": ["NET_ADMIN", "NET_RAW", "NET_BROADCAST", "IPC_LOCK", "SYS_NICE", "SYS_RESOURCE", "LINUX_IMMUTABLE"]}, "description": "Only these can ever be approvable; none containers.capabilities allows already."},
+            "max_memory": {"type": "integer", "minimum": 1, "description": "Bytes, above containers.max_memory (which it needs)."},
+            "max_pids": {"type": "integer", "minimum": 1, "description": "Above containers.max_pids (which it needs)."},
+            "registries": {"type": "array", "items": {"type": "string"}, "description": "Registries' hosts, besides pulls.registries."}
+          }
+        },
+        "approvals": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "A scoped listener's, with approvable: how its asks are held and kept.",
+          "properties": {
+            "hold": {"type": "string", "description": "How long a request waits for an answer: a duration from 0s to 60s (default 30s)."},
+            "lifetime": {"type": "string", "description": "How long an ask, and its approval, lasts: a duration from 1m to 1h (default 10m)."},
+            "pending": {"type": "integer", "minimum": 1, "maximum": 16, "description": "A scope's asks waiting at once (default 4)."}
+          }
         }
       },
+      "dependentRequired": {"approvals": ["approvable"]},
       "oneOf": [
         {"required": ["address"], "not": {"required": ["scope_sockets"]}},
         {"required": ["scope_sockets"], "not": {"required": ["address"]}, "properties": {"mode": {"const": "scoped"}}}
@@ -89,7 +112,7 @@
       "if": {"properties": {"mode": {"const": "trusted"}}},
       "then": {
         "required": ["allow"],
-        "not": {"anyOf": [{"required": ["scopes"]}, {"required": ["containers"]}, {"required": ["builder_apparmor_profiles"]}, {"required": ["allow_privileged_builders"]}, {"required": ["pulls"]}, {"required": ["require_peer_uids"]}, {"required": ["limits"]}]}
+        "not": {"anyOf": [{"required": ["scopes"]}, {"required": ["containers"]}, {"required": ["builder_apparmor_profiles"]}, {"required": ["allow_privileged_builders"]}, {"required": ["pulls"]}, {"required": ["require_peer_uids"]}, {"required": ["limits"]}, {"required": ["approvable"]}, {"required": ["approvals"]}]}
       },
       "else": {"required": ["scopes"], "not": {"anyOf": [{"required": ["allow"]}, {"required": ["clients"]}]}}
     },

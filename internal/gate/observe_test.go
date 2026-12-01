@@ -166,7 +166,7 @@ func TestMetrics(t *testing.T) {
 		send(t, server, "POST", "/v1.56/containers/create?name=jane-x", encode(set(compose(), "HostConfig.Privileged", true)), asJane)
 		send(t, server, "GET", "/v1.56/containers/json", "", map[string]string{"X-YorvoGate-Scope": "jane", "X-YorvoGate-Token": "wrong"})
 
-		admin := httptest.NewServer(Admin(NewLive(g.config, ""), m, defaults, g.registry, g.spool))
+		admin := httptest.NewServer(Admin(NewLive(g.config, ""), m, defaults, g.registry, g.spool, nil))
 		t.Cleanup(admin.Close)
 
 		res, err := http.Get(admin.URL + "/metrics")
@@ -237,7 +237,7 @@ func TestReadiness(t *testing.T) {
 	log, _ := checkedLog(t)
 	server, defaults := gateAndDefaults(t, d, "sites", log)
 	g := server.Config.Handler.(*Gate)
-	admin := httptest.NewServer(Admin(NewLive(g.config, ""), NewMetrics(false), defaults, g.registry, g.spool))
+	admin := httptest.NewServer(Admin(NewLive(g.config, ""), NewMetrics(false), defaults, g.registry, g.spool, nil))
 	t.Cleanup(admin.Close)
 
 	ready := func() (int, Readiness) {

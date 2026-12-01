@@ -148,6 +148,16 @@ type refusalBody struct {
 	Version   int           `json:"refusal_version"`
 	Problems  []problemBody `json:"problems"`
 	Truncated bool          `json:"problems_truncated,omitempty"`
+	// The ask of a request that needs a person's approval
+	Approval *approvalAnswer `json:"approval,omitempty"`
+}
+
+// approvalAnswer is a refusal's ask: its id (for the admin socket's approvals), its state and until
+// when it lasts.
+type approvalAnswer struct {
+	ID      string `json:"id"`
+	State   string `json:"state"`
+	Expires string `json:"expires"`
 }
 
 type problemBody struct {
@@ -165,7 +175,7 @@ var answering func(*refusal, []byte)
 // answerRefusal answers a refusal of a Docker request, as Docker answers errors (its clients show
 // message), with its problems.
 func answerRefusal(w http.ResponseWriter, r *refusal) {
-	body := refusalBody{Message: "yorvogate: " + r.reason, Code: r.code, Version: RefusalVersion, Truncated: r.total > len(r.problems)}
+	body := refusalBody{Message: "yorvogate: " + r.reason, Code: r.code, Version: RefusalVersion, Truncated: r.total > len(r.problems), Approval: r.approval}
 
 	for _, p := range r.problems {
 		body.Problems = append(body.Problems, problemBody{Code: p.code, In: p.at.in, Field: p.at.field, Allowed: p.allowed, Message: p.text, RetryAfter: r.retryAfter})
