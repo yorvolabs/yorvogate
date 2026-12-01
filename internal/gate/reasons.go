@@ -63,6 +63,10 @@ const (
 	CodePlatform   Code = "policy.platform"
 	CodeImage      Code = "policy.image"
 
+	CodeApprovalPending Code = "approval.pending"
+	CodeApprovalDenied  Code = "approval.denied"
+	CodeApprovalTooMany Code = "approval.too-many"
+
 	CodeScopeRequests        Code = "scope.too-many-requests"
 	CodeScopeConnections     Code = "scope.too-many-connections"
 	CodeScopeConnectionBound Code = "scope.connection-bound"
@@ -133,6 +137,10 @@ var Codes = map[Code]string{
 	CodeRegistry:   "A registry the listener's scopes may not pull from.",
 	CodePlatform:   "A platform that isn't the host's, nor one the listener allows.",
 	CodeImage:      "An image reference that isn't valid, or missing.",
+
+	CodeApprovalPending: "The request needs a person's approval (it keeps within what the listener's approvable allows): it's asked, by the approval's id. Once it's approved, send the same request again; it runs once.",
+	CodeApprovalDenied:  "A person denied the request (the approval's id): the same request is denied until the ask expires.",
+	CodeApprovalTooMany: "The scope has as many asks waiting as the listener allows (approvals.pending), or the gate as many as it keeps: retry when one is answered (Retry-After).",
 
 	CodeScopeRequests:        "The scope has as many requests in flight as the listener allows (limits.requests): retry when one ends (Retry-After).",
 	CodeScopeConnections:     "The scope has as many connections open as the listener allows (limits.connections): use one of them. The connection is closed.",

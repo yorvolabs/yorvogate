@@ -4,6 +4,11 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+
+- **Asking a person** (`approvable`, `approvals` on a scoped listener). A request that breaks the listener's policy, but keeps within a second, wider policy the listener names (capabilities from a fixed list, larger memory and process limits, more registries), is asked of a person instead of refused. The person sees what the request does, decoded from Docker's types, never its command or environment, and approves or denies it on the admin listener's unix socket (`yorvogate approvals list | show | approve | deny`), so an agent can't approve its own requests. An approval runs exactly the request that was asked, once: its key is the SHA-256 of what YorvoGate would forward, and a request decided differently by the time it runs is asked again. Everything else is refused as before, and nothing is asked: privileged, host access, namespaces, devices, mounts, other scopes' objects, and any capability outside the list. New reason codes `approval.pending`, `approval.denied` and `approval.too-many`; a refusal's new `approval` field; `approval` log lines; `yorvogate_approvals_total` and `yorvogate_approvals_pending`; and `schemas/yorvogate-approval.v1.schema.json`. See [asking a person](https://github.com/yorvolabs/yorvogate/blob/main/docs/configuration.md#asking-a-person).
+- The admin listener on a unix socket reads its peer's user, as scoped listeners do: who answers an ask is the user the kernel names.
+
 ### Changed
 
 - **Breaking: a scope file without `version` is refused,** as 0.4 announced: like any scope file that isn't valid, its scope's requests are refused and it keeps what it claimed. Before upgrading, add `"version": 1` to every scope file, and run this release's `yorvogate check` on them: it names each file still without one. Quire Server writes it from 0.7.0. The JSON Schema for scope files now requires `version`.

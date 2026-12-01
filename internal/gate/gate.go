@@ -65,6 +65,8 @@ type Gate struct {
 	log                   *slog.Logger
 	// The process's metrics (nil: none counted)
 	metrics *Metrics
+	// The process's asks, when the listener may ask a person (ask.go)
+	approvals *Approvals
 }
 
 // UseMetrics counts the listener's decisions in the process's metrics.
@@ -197,6 +199,8 @@ type refusal struct {
 	cause func() []any
 	// The connection is closed after the answer (one past its scope's limit, or another scope's)
 	closes bool
+	// The ask it waits on, when it needs a person's approval
+	approval *approvalAnswer
 }
 
 // authFailed is an authentication's refusal: auth.rejected, whatever the cause, logged afterwards.
@@ -495,16 +499,24 @@ func (g *Gate) decided(r *http.Request, entry *slog.Logger) (*http.Request, *sco
 			return nil, nil, err
 		}
 
-		ctx, found := lookingUp(r.Context())
-		decision := &scoped{
-			ctx: ctx, req: req, scope: s, token: tokenDigest(g.listener, r), policy: g.listener.Containers, pulls: g.listener.Pulls, daemon: daemon, docker: g.docker,
-			builderProfiles: g.listener.BuilderAppArmorProfiles, anyBuilder: g.listener.AllowPrivilegedBuilders,
-			path: r.URL.EscapedPath(), query: r.URL.Query(), upgrading: upgrading(r),
-			stream: r.Body, hasBody: r.ContentLength != 0, length: r.ContentLength, loadLimit: g.config.LoadLimit, spool: g.spool, spoolConfig: &g.config.Spool,
+		// A decision of the request under a policy: the listener's own, or (to ask) widened by what's
+		// approvable
+		newDecision := func(policy config.Containers, pulls config.Pulls) (*scoped, *atomic.Bool) {
+			ctx, found := lookingUp(r.Context())
+			decision := &scoped{
+				ctx: ctx, req: req, scope: s, token: tokenDigest(g.listener, r), policy: policy, pulls: pulls, daemon: daemon, docker: g.docker,
+				builderProfiles: g.listener.BuilderAppArmorProfiles, anyBuilder: g.listener.AllowPrivilegedBuilders,
+				path: r.URL.EscapedPath(), query: r.URL.Query(), upgrading: upgrading(r),
+				stream: r.Body, hasBody: r.ContentLength != 0, length: r.ContentLength, loadLimit: g.config.LoadLimit, spool: g.spool, spoolConfig: &g.config.Spool,
+			}
+			if req.Version != nil {
+				decision.version = req.Version.String()
+			}
+
+			return decision, found
 		}
-		if req.Version != nil {
-			decision.version = req.Version.String()
-		}
+
+		decision, found := newDecision(g.listener.Containers, g.listener.Pulls)
 
 		started := time.Now()
 		checked, err := decision.decide(body)
@@ -517,6 +529,21 @@ func (g *Gate) decided(r *http.Request, entry *slog.Logger) (*http.Request, *sco
 
 		held := g.decisions.record(req.Endpoint.Name, took, found.Load())
 		if err != nil {
+			// A request that keeps within what's approvable is asked of a person (ask.go)
+			if g.asking(req.Endpoint.Name, err) {
+				widened := func() (*scoped, []byte, error) {
+					containers, pulls := g.listener.Widened()
+					d, _ := newDecision(containers, pulls)
+					checked, err := d.decide(body)
+
+					return d, checked, err
+				}
+
+				if forward, asked, err, ok := g.ask(r, entry, decision, err, widened, headers, dropped); ok {
+					return forward, asked, err
+				}
+			}
+
 			hold(r.Context(), started, held)
 
 			return nil, decision, err
@@ -526,60 +553,68 @@ func (g *Gate) decided(r *http.Request, entry *slog.Logger) (*http.Request, *sco
 			return nil, decision, err
 		}
 
-		g.notForwarded(dropped)
-		if len(dropped) > 0 {
-			entry = entry.With("headers_not_forwarded", dropped)
-		}
-
-		entry.Info("allowed", "endpoint", req.Endpoint.Name, "decision_ms", decisionMS(r.Context()))
-		// The headers Docker gets are those listed, copied: none other goes (forwardedHeaders).
-		out := r.Clone(r.Context())
-		out.Header = headers
-		out.URL.Path, out.URL.RawPath = decision.path, ""
-		out.URL.RawQuery = decision.query.Encode()
-
-		if decision.answer != nil {
-			out = out.WithContext(context.WithValue(out.Context(), answerKey{}, decision.answer))
-		}
-
-		if decision.answerStream != nil {
-			out = out.WithContext(context.WithValue(out.Context(), answerStreamKey{}, decision.answerStream))
-		}
-
-		// Docker reads a request's parameters from its body too when the Content-Type says it's a
-		// form, and those win over the query YorvoGate checked. So the Content-Type Docker gets is
-		// YorvoGate's, from what's forwarded, never the client's.
-		switch {
-		case decision.forwardBody != nil:
-			// What was checked in place of what came (an archive kept on disk)
-			out.Body, out.ContentLength = decision.forwardBody, decision.forwardLength
-			out.TransferEncoding = nil
-			out.Header.Del("Transfer-Encoding")
-			out.Header.Set("Content-Type", "application/x-tar")
-
-			return out, decision, nil
-		case sendsArchive[req.Endpoint.Name]:
-			// An archive put into one of its containers goes as it comes: YorvoGate doesn't read it.
-			// A body that stops arriving (nothing for loadStall) ends the request, so a silent client
-			// can't hold Docker's connection; a slow one is held by limits.requests.
-			out.Header.Set("Content-Type", "application/x-tar")
-
-			body := newStalled(r.Body, r.Body.Close, readDeadline(r.Context()))
-			if h := heldOf(r.Context()); h != nil {
-				h.add(body.stop)
-			}
-
-			out.Body = stalledBody{body, r.Body}
-			out = out.WithContext(context.WithValue(out.Context(), stalledKey{}, body))
-
-			return out, decision, nil
-		}
-
-		// Any other stream (an image.create) has no body, and goes without one.
-		return withBody(out, checked), decision, nil
+		return g.forwarding(r, entry, decision, checked, headers, dropped), decision, nil
 	}
 
 	return nil, nil, refuse(http.StatusInternalServerError, CodeUndecided, nowhere, nothingAllowed, "the listener has no mode")
+}
+
+// forwarding is the request Docker gets for an allowed decision: its checked path, query, headers and
+// body, and nothing else.
+func (g *Gate) forwarding(r *http.Request, entry *slog.Logger, decision *scoped, checked []byte, headers http.Header, dropped []string, approved ...any) *http.Request {
+	req := decision.req
+
+	g.notForwarded(dropped)
+	if len(dropped) > 0 {
+		entry = entry.With("headers_not_forwarded", dropped)
+	}
+
+	entry.Info("allowed", append([]any{"endpoint", req.Endpoint.Name, "decision_ms", decisionMS(r.Context())}, approved...)...)
+	// The headers Docker gets are those listed, copied: none other goes (forwardedHeaders).
+	out := r.Clone(r.Context())
+	out.Header = headers
+	out.URL.Path, out.URL.RawPath = decision.path, ""
+	out.URL.RawQuery = decision.query.Encode()
+
+	if decision.answer != nil {
+		out = out.WithContext(context.WithValue(out.Context(), answerKey{}, decision.answer))
+	}
+
+	if decision.answerStream != nil {
+		out = out.WithContext(context.WithValue(out.Context(), answerStreamKey{}, decision.answerStream))
+	}
+
+	// Docker reads a request's parameters from its body too when the Content-Type says it's a
+	// form, and those win over the query YorvoGate checked. So the Content-Type Docker gets is
+	// YorvoGate's, from what's forwarded, never the client's.
+	switch {
+	case decision.forwardBody != nil:
+		// What was checked in place of what came (an archive kept on disk)
+		out.Body, out.ContentLength = decision.forwardBody, decision.forwardLength
+		out.TransferEncoding = nil
+		out.Header.Del("Transfer-Encoding")
+		out.Header.Set("Content-Type", "application/x-tar")
+
+		return out
+	case sendsArchive[req.Endpoint.Name]:
+		// An archive put into one of its containers goes as it comes: YorvoGate doesn't read it.
+		// A body that stops arriving (nothing for loadStall) ends the request, so a silent client
+		// can't hold Docker's connection; a slow one is held by limits.requests.
+		out.Header.Set("Content-Type", "application/x-tar")
+
+		body := newStalled(r.Body, r.Body.Close, readDeadline(r.Context()))
+		if h := heldOf(r.Context()); h != nil {
+			h.add(body.stop)
+		}
+
+		out.Body = stalledBody{body, r.Body}
+		out = out.WithContext(context.WithValue(out.Context(), stalledKey{}, body))
+
+		return out
+	}
+
+	// Any other stream (an image.create) has no body, and goes without one.
+	return withBody(out, checked)
 }
 
 // boundKey carries, in the context of a request that came on a scope's own socket, the scope's name.

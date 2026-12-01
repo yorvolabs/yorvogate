@@ -184,6 +184,11 @@ type Listener struct {
 	RequirePeerUIDs bool `yaml:"require_peer_uids"`
 	// Limits (scoped): what one scope may hold on this listener, so it can't starve the others.
 	Limits ListenerLimits `yaml:"limits"`
+	// Approvable (scoped): what a person may approve beyond the listener's policy, asked on the admin
+	// socket (approvals.go).
+	Approvable *Approvable `yaml:"approvable"`
+	// Approvals (scoped, with approvable): how long a request waits for an answer, and an ask lasts.
+	Approvals *Approvals `yaml:"approvals"`
 }
 
 // Limits is the process's: what every scoped listener's connections may hold together.
@@ -457,6 +462,12 @@ func (c *Config) check() error {
 		names[l.Name], addresses[address] = true, true
 	}
 
+	for _, l := range c.Listeners {
+		if l.Asks() && (c.Admin == nil || !strings.HasPrefix(c.Admin.Address, "unix:///")) {
+			return fmt.Errorf("listeners: %s asks for approvals, which are answered on the admin listener's unix socket: admin.address must be unix:///…", l.Name)
+		}
+	}
+
 	if c.StateFile != "" {
 		if !filepath.IsAbs(c.StateFile) || filepath.Clean(c.StateFile) != c.StateFile || strings.HasSuffix(c.StateFile, "/") {
 			return fmt.Errorf("state_file: %q must be an absolute file name", c.StateFile)
@@ -541,6 +552,10 @@ func (l *Listener) check() error {
 			return fmt.Errorf("pulls: %w", err)
 		}
 
+		if err := l.checkApprovals(); err != nil {
+			return err
+		}
+
 		if l.RequirePeerUIDs && !l.PeerCredentials() {
 			return errors.New("require_peer_uids: only a scoped listener on a unix address has it (a TCP connection has no peer user; on scope_sockets, a socket's permissions decide who connects)")
 		}
@@ -550,6 +565,10 @@ func (l *Listener) check() error {
 
 	if l.Mode == Trusted && (!l.Containers.empty() || len(l.BuilderAppArmorProfiles) > 0 || l.AllowPrivilegedBuilders || !l.Pulls.empty()) {
 		return errors.New("containers, builder_apparmor_profiles, allow_privileged_builders and pulls: only a scoped listener has them")
+	}
+
+	if l.Mode == Trusted && (l.Approvable != nil || l.Approvals != nil) {
+		return errors.New("approvable and approvals: only a scoped listener has them")
 	}
 
 	if l.Mode == Trusted && l.RequirePeerUIDs {

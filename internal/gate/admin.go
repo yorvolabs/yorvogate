@@ -187,7 +187,7 @@ type pingError struct{ status string }
 func (e *pingError) Error() string { return "_ping answered " + e.status }
 
 // Admin is the admin listener's handler.
-func Admin(live *Live, m *Metrics, d *Defaults, registry *scope.Registry, spool *Spool) http.Handler {
+func Admin(live *Live, m *Metrics, d *Defaults, registry *scope.Registry, spool *Spool, approvals *Approvals) http.Handler {
 	m.gauges = append(m.gauges, processGauges(live, d, registry, spool)...)
 
 	mux := http.NewServeMux()
@@ -209,6 +209,11 @@ func Admin(live *Live, m *Metrics, d *Defaults, registry *scope.Registry, spool 
 
 		_ = json.NewEncoder(w).Encode(ready)
 	})
+
+	// Asks for a person's approval: only on a unix socket (approvals nil otherwise)
+	if approvals != nil {
+		approvalRoutes(mux, approvals, live)
+	}
 
 	return mux
 }

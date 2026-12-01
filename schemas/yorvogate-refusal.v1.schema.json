@@ -16,7 +16,18 @@
       "maxItems": 32,
       "items": {"$ref": "#/$defs/problem"}
     },
-    "problems_truncated": {"type": "boolean", "description": "There were more than 32 problems: only the first 32 are answered."}
+    "problems_truncated": {"type": "boolean", "description": "There were more than 32 problems: only the first 32 are answered."},
+    "approval": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["id", "state", "expires"],
+      "description": "A request that needs a person's approval (codes approval.pending and approval.denied): its ask, answered on the admin socket (docs/configuration.md#asking-a-person).",
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z2-7]{26}$"},
+        "state": {"enum": ["pending", "denied", "expired"], "x-list": "closed", "description": "Closed: what the ask is now."},
+        "expires": {"type": "string", "format": "date-time"}
+      }
+    }
   },
   "$defs": {
     "problem": {

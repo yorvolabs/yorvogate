@@ -9,7 +9,7 @@
   "properties": {
     "time": {"type": "string"},
     "level": {"enum": ["DEBUG", "INFO", "WARN", "ERROR"], "x-list": "closed", "description": "Closed: the levels."},
-    "msg": {"type": "string", "x-list": "open", "examples": ["allowed", "refused", "auth failed", "stream opened", "stream closed", "configuration reloaded", "configuration not reloaded", "stopping", "stopped", "auth failed lines dropped", "refused lines dropped"]},
+    "msg": {"type": "string", "x-list": "open", "examples": ["allowed", "refused", "auth failed", "stream opened", "stream closed", "configuration reloaded", "configuration not reloaded", "stopping", "stopped", "auth failed lines dropped", "refused lines dropped", "approval"]},
     "log_version": {"const": 1},
     "request_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
     "client_request_id": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"},
@@ -31,7 +31,14 @@
     "duration_ms": {"type": "number", "minimum": 0},
     "bytes_in": {"type": "integer", "minimum": 0},
     "bytes_out": {"type": "integer", "minimum": 0},
-    "by": {"type": "string", "x-list": "open", "examples": ["ended", "revoked", "shutdown", "reload"], "description": "ended: by the client or Docker; revoked: its scope or credential no longer allows it; shutdown: YorvoGate stopped; reload: a reload removed or moved its listener."}
+    "by": {"type": "string", "x-list": "open", "examples": ["ended", "revoked", "shutdown", "reload"], "description": "ended: by the client or Docker; revoked: its scope or credential no longer allows it; shutdown: YorvoGate stopped; reload: a reload removed or moved its listener."},
+    "event": {"type": "string", "x-list": "open", "examples": ["asked", "shown", "approved", "denied", "used", "expired", "too-many"], "description": "An approval line's: what happened to the ask."},
+    "approval_id": {"type": "string", "pattern": "^[a-z2-7]{26}$", "description": "An ask's id, as its refusal's approval.id."},
+    "approval_key": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The SHA-256 of what YorvoGate would forward for the request (its ask's request_key)."},
+    "summary": {"type": "string", "description": "An ask's effects in one sentence (event asked)."},
+    "peer_uid": {"type": "integer", "minimum": 0, "description": "The admin socket's peer, as the kernel names it: who was shown the ask, or answered it."},
+    "approver_note": {"type": "string", "maxLength": 128, "description": "What the person who answered wrote of themselves: a note, never checked."},
+    "why": {"type": "string", "x-list": "open", "examples": ["policy-changed"]}
   },
   "allOf": [
     {"if": {"properties": {"msg": {"enum": ["allowed", "refused"]}}, "required": ["msg"]},
@@ -43,6 +50,8 @@
     {"if": {"properties": {"msg": {"enum": ["stream opened", "stream closed"]}}, "required": ["msg"]},
      "then": {"required": ["log_version", "request_id", "listener"]}},
     {"if": {"properties": {"msg": {"const": "stream closed"}}, "required": ["msg"]},
-     "then": {"required": ["duration_ms", "bytes_in", "bytes_out", "by"]}}
+     "then": {"required": ["duration_ms", "bytes_in", "bytes_out", "by"]}},
+    {"if": {"properties": {"msg": {"const": "approval"}}, "required": ["msg"]},
+     "then": {"required": ["log_version", "event", "listener", "scope", "endpoint", "approval_key"]}}
   ]
 }

@@ -45,6 +45,9 @@ type process struct {
 	defaults     *gate.Defaults
 	metrics      *gate.Metrics
 	docker       *gate.Docker
+	// Asks for a person's approval (only with an admin listener on a unix socket, where they're
+	// answered)
+	approvals *gate.Approvals
 	// What report last logged, so each thing is logged once
 	reported map[string]string
 
@@ -134,6 +137,11 @@ func serve(ctx context.Context, path string, log *slog.Logger) error {
 	gate.Version = version
 	p.metrics = gate.NewMetrics(c.Admin != nil && c.Admin.ScopeLabels)
 
+	if c.Admin != nil && strings.HasPrefix(c.Admin.Address, "unix:///") {
+		p.approvals = gate.NewApprovals()
+		p.approvals.LogApprovals(log, p.metrics)
+	}
+
 	for _, l := range c.Listeners {
 		if err := p.open(l); err != nil {
 			p.close()
@@ -151,7 +159,8 @@ func serve(ctx context.Context, path string, log *slog.Logger) error {
 			return fmt.Errorf("admin: %w", err)
 		}
 
-		p.admin = &http.Server{Handler: gate.Admin(p.live, p.metrics, p.defaults, registry, p.spool), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+		// A unix socket's peer is read as each connection is accepted: who answers an ask
+		p.admin = gate.NewServer(gate.Admin(p.live, p.metrics, p.defaults, registry, p.spool, p.approvals))
 
 		go func() {
 			if err := p.admin.Serve(gate.LimitListener(listener, gate.MaxConnections)); !errors.Is(err, http.ErrServerClosed) {
@@ -222,6 +231,7 @@ func (p *process) openOn(l config.Listener, raw net.Listener) error {
 
 	g := gate.New(c, l, p.upstream, p.registry, p.defaults, p.spool, p.log)
 	g.UseMetrics(p.metrics)
+	g.UseApprovals(p.approvals)
 	g.Follow(p.live)
 
 	if l.SocketBound() {
@@ -421,6 +431,11 @@ func (p *process) reload() {
 
 	p.live.Unopened("")
 	p.metrics.Reloaded(true, next.Admin != nil && next.Admin.ScopeLabels)
+
+	// What was asked under a policy the reload changed is asked again
+	if p.approvals != nil {
+		p.approvals.Retain(next)
+	}
 	p.log.Info("configuration reloaded", "sha256", sha, "added", changes.Added, "removed", changes.Removed, "moved", changes.Moved, "changed", changes.Changed)
 
 	for _, d := range next.Deprecations() {

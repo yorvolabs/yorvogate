@@ -36,7 +36,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: yorvogate serve|check|version [--config FILE] [--docker (check)] [--json (version)]")
+		fmt.Fprintln(stderr, "usage: yorvogate serve|check|version|approvals [--config FILE] [--docker (check)] [--json (version, approvals)] [--by NAME (approvals)] [list | show ID | approve ID | deny ID (approvals)]")
 
 		return 2
 	}
@@ -46,7 +46,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	path := flags.String("config", "/etc/yorvogate/yorvogate.yaml", "the configuration file")
 	docker := flags.Bool("docker", false, "check: also read Docker's defaults, through the configuration's upstream")
-	asJSON := flags.Bool("json", false, "version: as JSON, with the Docker API versions this build serves")
+	asJSON := flags.Bool("json", false, "version: as JSON, with the Docker API versions this build serves; approvals: as the admin listener answers")
+	by := flags.String("by", "", "approvals: who approves or denies, as a note beside the user the admin socket names")
 
 	if err := flags.Parse(args[1:]); err != nil {
 		return 2
@@ -81,9 +82,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 
 		return 0
+	case "approvals":
+		if err := approvals(*path, flags.Args(), *by, *asJSON, stdout); err != nil {
+			fmt.Fprintln(stderr, "yorvogate:", err)
+
+			return 1
+		}
+
+		return 0
 	}
 
-	fmt.Fprintf(stderr, "yorvogate: unknown command %q (serve, check, version)\n", command)
+	fmt.Fprintf(stderr, "yorvogate: unknown command %q (serve, check, version, approvals)\n", command)
 
 	return 2
 }

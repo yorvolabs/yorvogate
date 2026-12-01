@@ -81,6 +81,8 @@ var listenerKeys = map[string]keyClass{
 	"pulls":                     reloadable,
 	"clients":                   reloadable,
 	"limits":                    reloadable,
+	"approvable":                reloadable,
+	"approvals":                 reloadable,
 }
 
 // Reload is what a new configuration changes of the running one, by listener name.
