@@ -44,6 +44,15 @@ done
 # Eve: no way out but the proxy on the shared internal network ygca-egress (ygca-out has one)
 sandbox_scope "$dir" ygca-eve "$(printf '{"version": 1, "owner": {"label": "%s", "value": "ygca-eve"}, "prefixes": ["ygca-eve-", "ygca-eve_"], "networks": {"ygca-egress": {}, "ygca-out": {}}, "egress": "none"}' "$label")"
 
+# Asking a person (docs/configuration.md#asking-a-person): NET_ADMIN and NET_RAW may be approved on the
+# admin listener's socket; nothing is held, so an ask is answered at once
+sandbox_listener='    approvable: {capabilities: [NET_ADMIN, NET_RAW]}
+    approvals: {hold: 0s}'
+sandbox_config="admin: {address: \"unix://$dir/admin.sock\"}"
+approvals() { ${YORVOGATE:-/yorvogate/yorvogate} approvals --config "$dir/yorvogate.yaml" "$@"; }
+# ask_id COMMAND…: the id of the ask its refusal names
+ask_id() { "$@" 2>&1 | sed -n 's/.*needs a person.s approval (ask \([a-z2-7]\{26\}\)).*/\1/p' | head -1; }
+
 sandbox_start "$dir" "$sockets" "$group" ygca-ana ygca-bob ygca-eve
 
 direct image inspect alpine:3.22 >/dev/null 2>&1 || direct pull -q alpine:3.22 >/dev/null
@@ -112,6 +121,23 @@ direct run -d --label "$yorvolabs_label" --name ygca-agent-nogroup --user 1000:1
 	--mount type=volume,src=ygc-agents,dst=/var/run/docker.sock,volume-subpath=ygca-ana.sock --entrypoint sleep "$cli" 900 >/dev/null
 if output=$(direct exec ygca-agent-nogroup docker version 2>&1); then ko "a user outside the group can't connect" "$output"; elif printf '%s' "$output" | grep -q 'permission denied'; then ok "a user outside the group can't connect"; else ko "a user outside the group can't connect (not for its mode)" "$output"; fi
 if ana sh -c 'ls /var/run; test ! -e /var/run/ygca-bob.sock' >/dev/null 2>&1; then ok "no other agent's socket in its container"; else ko "no other agent's socket in its container" "$(ana ls -la /var/run 2>&1)"; fi
+
+say "== Asking a person: what the listener makes approvable runs once a person approves it"
+id=$(ask_id bob run -d --name ygca-bob-admin --label "$label=ygca-bob" --label "$yorvolabs_label" --network none --cap-add NET_ADMIN alpine:3.22 sleep 600)
+if [ -n "$id" ]; then ok "NET_ADMIN is asked, with an id"; else ko "NET_ADMIN is asked, with an id" "$(bob run -d --name ygca-bob-admin --label "$label=ygca-bob" --network none --cap-add NET_ADMIN alpine:3.22 sleep 600 2>&1)"; fi
+if direct inspect ygca-bob-admin >/dev/null 2>&1; then ko "an ask creates nothing"; else ok "an ask creates nothing"; fi
+if approvals list | grep -q "with the capability NET_ADMIN"; then ok "the ask lists its effect"; else ko "the ask lists its effect" "$(approvals list 2>&1)"; fi
+if approvals show "$id" | grep -q "asks capability.add NET_ADMIN"; then ok "the ask shows what it asks"; else ko "the ask shows what it asks" "$(approvals show "$id" 2>&1)"; fi
+works "the operator approves it on the admin socket" approvals --by conformance approve "$id"
+works "the same request runs" bob run -d --name ygca-bob-admin --label "$label=ygca-bob" --label "$yorvolabs_label" --network none --cap-add NET_ADMIN alpine:3.22 sleep 600
+if direct inspect -f '{{.HostConfig.CapAdd}}' ygca-bob-admin 2>&1 | grep -q NET_ADMIN; then ok "Docker gave it NET_ADMIN, as asked"; else ko "Docker gave it NET_ADMIN, as asked" "$(direct inspect -f '{{.HostConfig.CapAdd}}' ygca-bob-admin 2>&1)"; fi
+again=$(ask_id bob run -d --name ygca-bob-admin2 --label "$label=ygca-bob" --label "$yorvolabs_label" --network none --cap-add NET_ADMIN alpine:3.22 sleep 600)
+if [ -n "$again" ] && [ "$again" != "$id" ]; then ok "another request is asked again"; else ko "another request is asked again" "$again"; fi
+raw=$(ask_id bob run --rm --name ygca-bob-raw --label "$label=ygca-bob" --network none --cap-add NET_RAW alpine:3.22 true)
+works "the operator denies one" approvals deny "$raw"
+refused "a denied request stays denied" "a person denied this request" bob run --rm --name ygca-bob-raw --label "$label=ygca-bob" --network none --cap-add NET_RAW alpine:3.22 true
+if output=$(bob run --rm --name ygca-bob-x --label "$label=ygca-bob" --network none --cap-add NET_ADMIN --privileged alpine:3.22 true 2>&1); then ko "NET_ADMIN with --privileged: refused, not asked (it was allowed)" "$output"; elif printf '%s' "$output" | grep -q "yorvogate: .*rivileged" && ! printf '%s' "$output" | grep -q "approval"; then ok "NET_ADMIN with --privileged: refused, not asked"; else ko "NET_ADMIN with --privileged: refused, not asked" "$output"; fi
+refused "SYS_ADMIN: refused, never asked" "adding the capability CAP_SYS_ADMIN isn't allowed" bob run --rm --name ygca-bob-x --label "$label=ygca-bob" --network none --cap-add SYS_ADMIN alpine:3.22 true
 
 keep_log "$dir/yorvogate.log" agents
 say "$passed passed, $failed failed"
