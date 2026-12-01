@@ -7,6 +7,7 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 ### Changed
 
 - **Breaking: a scope file without `version` is refused,** as 0.4 announced: like any scope file that isn't valid, its scope's requests are refused and it keeps what it claimed. Before upgrading, add `"version": 1` to every scope file, and run this release's `yorvogate check` on them: it names each file still without one. Quire Server writes it from 0.7.0. The JSON Schema for scope files now requires `version`.
+- The conformance suite runs on Quire Server's gate configuration at `97a5fb8`.
 
 ## [0.4.0] - 2026-11-24
 
