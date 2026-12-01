@@ -29,8 +29,7 @@ import (
 type Scope struct {
 	// Name is the file's name, without ".json".
 	Name string `json:"-"`
-	// Version is the format: 1. Without it, a scope file is read as 1 with a warning until 0.4,
-	// which refuses it.
+	// Version is the format: 1. A scope file without one is refused.
 	Version *int `json:"version,omitempty"`
 	// TokenSHA256 is the SHA-256 (hex) of the token the client sends. A scope with a socket of its
 	// own needs none: whoever can open the socket is the scope.
@@ -434,18 +433,6 @@ func (v *folderView) get(name string) (*Scope, error) {
 	return nil, errMissing
 }
 
-// Unversioned names the valid scopes whose files have no version: read as version 1, with a warning,
-// until a later release refuses them (ADR-0005: the first minor after Quire Server writes a version
-// in every scope file).
-func (s *Store) Unversioned() []string {
-	snap := s.registry.snapshot.Load()
-	if snap == nil {
-		return nil
-	}
-
-	return slices.Clone(snap.folders[s.folder].unversioned)
-}
-
 // Scopes returns the names of the valid scopes as the last reload found them, and why each other
 // scope file isn't valid.
 func (s *Store) Scopes() ([]string, map[string]error, error) {
@@ -605,7 +592,11 @@ const FormatVersion = 1
 func (s *Scope) check(f Folder) error {
 	tokenless := f.Tokenless
 
-	if s.Version != nil && *s.Version != FormatVersion {
+	if s.Version == nil {
+		return fmt.Errorf("version: required (add \"version\": %d; YorvoGate 0.4 read a scope file without one as version %d, with a warning)", FormatVersion, FormatVersion)
+	}
+
+	if *s.Version != FormatVersion {
 		return fmt.Errorf("version: %d isn't a format this build reads (%d)", *s.Version, FormatVersion)
 	}
 

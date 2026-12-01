@@ -111,7 +111,7 @@ for scope in jane blog; do
 	builders='[]'
 	[ "$scope" = jane ] && builders='["ygc-builder-privileged","ygc-builder-rootless","ygc-builder-nnp","ygc-buildkit-mtls"]'
 	[ "$listener" = mtls ] && [ "$scope" = jane ] && builders="$builders,\"certificates\":[{\"sha256\":\"$(pin "$dir/certs/jane/cert.pem")\"}]"
-	printf '{"token_sha256":"%s","owner":{"label":"com.docker.compose.project","value":"ygc-%s"},"prefixes":["ygc-%s-","ygc-%s_"],"images":["ygc-%s/"],"builders":%s}\n' \
+	printf '{"version": 1, "token_sha256":"%s","owner":{"label":"com.docker.compose.project","value":"ygc-%s"},"prefixes":["ygc-%s-","ygc-%s_"],"images":["ygc-%s/"],"builders":%s}\n' \
 		"$(printf '%s' "$token" | sha256sum | cut -d' ' -f1)" "$scope" "$scope" "$scope" "$scope" "$builders" > "$dir/scopes/$scope.json"
 	chmod 600 "$dir/scopes/$scope.json"
 done
@@ -119,7 +119,7 @@ done
 # jane-blog, nested in jane's names and image namespace, on a listener of its own: its names and
 # images are its own, not jane's, whichever listener each is on.
 mkdir -p "$dir/nested"
-nested='{"token_sha256":"'"$(head -c 32 /dev/urandom | sha256sum | cut -d' ' -f1)"'","owner":{"label":"com.docker.compose.project","value":"ygc-jane-blog"},"prefixes":["ygc-jane-blog-","ygc-jane-blog_"],"images":["ygc-jane/blog/"]}'
+nested='{"version": 1, "token_sha256":"'"$(head -c 32 /dev/urandom | sha256sum | cut -d' ' -f1)"'","owner":{"label":"com.docker.compose.project","value":"ygc-jane-blog"},"prefixes":["ygc-jane-blog-","ygc-jane-blog_"],"images":["ygc-jane/blog/"]}'
 printf '%s\n' "$nested" > "$dir/nested/jane-blog.json"
 chmod 600 "$dir/nested/jane-blog.json"
 

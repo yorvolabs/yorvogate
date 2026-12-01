@@ -248,7 +248,7 @@ An endpoint YorvoGate doesn't know is in no group, and refused on every listener
 }
 ```
 
-- `version`: the format, `1`. A scope file without one is read as version 1, with a warning; a later YorvoGate refuses it (the first minor after Quire Server writes a version in every scope file). See [formats and versions](#formats-and-versions).
+- `version`: the format, `1`. A scope file without one is refused, as one that isn't valid is (YorvoGate 0.4 and earlier read it as version 1). See [formats and versions](#formats-and-versions).
 - `token_sha256`: the SHA-256 of the scope's token, 64 lowercase hex digits. The client sends the token itself. Optional where each scope has its own socket ([scope sockets](#scope-sockets)), and where its client certificate is the scope ([mTLS](#tls-and-client-certificates)), or when `tokens` has one.
 - `tokens` (optional): more tokens, each `{"sha256": "<its SHA-256>", "expires": "<RFC 3339, optional>"}`. At most 8 with `token_sha256`, and no digest listed twice. Each is the scope until it expires; past `expires` it's refused like a wrong token, and what it had open ends at the next read. See [rotating a token](#rotating-a-token).
 - `peer_uids` (optional, on a unix address): the user IDs whose connections may be the scope. See [peer users](#peer-users).
@@ -495,7 +495,7 @@ The configuration and the scope files each say their format: `version: 1` (YAML)
 
 - Before 1.0, a change that breaks a format ships only in a minor release (0.4, 0.5), never in a patch release (0.3.1).
 - An old format keeps working for at least one minor release after its successor, with a warning from `yorvogate check` and in the logs.
-- A configuration without `version` was read as version 1 in 0.3, with that warning, and is refused from 0.4. A scope file without one is still read as version 1, with the warning: an orchestrator may roll back to a release that refuses the field. It's refused from the first minor release after Quire Server writes a version in every scope file, which the CHANGELOG announces.
+- A configuration without `version` was read as version 1 in 0.3, with that warning, and is refused from 0.4. A scope file without one was read as version 1, with the warning, until 0.4, and is refused from 0.5.
 - Each format's version moves on its own: a new configuration format doesn't change the scope files', or the reverse.
 - What YorvoGate reads (the configuration, scope files) is closed: a field it doesn't know is refused. What it gives (scope status, refusals, the log) is open for additions at every level: a release may add optional fields within a version, and values to an open list. A client should ignore fields it doesn't know, and treat an unknown value of an open list as the list's general case.
 - Each list of values says whether it's open or closed (`x-list` in the schemas). Open lists are reason codes, a refusal's `allowed` `kind`, the log's `msg`, `auth_failure` and `by`, and `taken`'s `kind`. A refusal problem's `in` is closed. A closed list is a scope's `state`: a new state is a new version, since orchestrators wait on knowing every one.

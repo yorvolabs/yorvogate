@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	tokenlessJane = `{"owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-", "jane_"], "builders": ["buildx_buildkit_jane0"]}`
-	tokenlessBlog = `{"owner": {"label": "com.docker.compose.project", "value": "blog"}, "prefixes": ["blog-", "blog_"]}`
+	tokenlessJane = `{"version": 1, "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-", "jane_"], "builders": ["buildx_buildkit_jane0"]}`
+	tokenlessBlog = `{"version": 1, "owner": {"label": "com.docker.compose.project", "value": "blog"}, "prefixes": ["blog-", "blog_"]}`
 )
 
 // boundGate serves a socket-bound listener in front of the fake Docker: its scope files' folder and
@@ -139,7 +139,7 @@ func TestASocketPerScope(t *testing.T) {
 		t.Fatalf("sockets: %s", got)
 	}
 
-	writeScope(t, scopes, "ci", `{"owner": {"label": "example.ci.job", "value": "7"}, "prefixes": ["ci-"]}`)
+	writeScope(t, scopes, "ci", `{"version": 1, "owner": {"label": "example.ci.job", "value": "7"}, "prefixes": ["ci-"]}`)
 	_ = os.Remove(filepath.Join(scopes, "blog.json"))
 
 	if err := rescan(s); err != nil {
@@ -302,8 +302,8 @@ func TestASocketsPermissions(t *testing.T) {
 	_ = stale.Close()
 	_ = os.WriteFile(filepath.Join(dir, "web.sock"), []byte("not a socket"), 0o600)
 
-	writeScope(t, scopes, "ci", `{"owner": {"label": "example.ci.job", "value": "7"}, "prefixes": ["ci-"]}`)
-	writeScope(t, scopes, "web", `{"owner": {"label": "example.web", "value": "1"}, "prefixes": ["web-"]}`)
+	writeScope(t, scopes, "ci", `{"version": 1, "owner": {"label": "example.ci.job", "value": "7"}, "prefixes": ["ci-"]}`)
+	writeScope(t, scopes, "web", `{"version": 1, "owner": {"label": "example.web", "value": "1"}, "prefixes": ["web-"]}`)
 
 	if err := rescan(s); err == nil || !strings.Contains(err.Error(), "scope web's socket") || strings.Contains(err.Error(), "scope ci's") {
 		t.Errorf("a scan with web.sock taken: %v", err)

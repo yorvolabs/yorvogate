@@ -33,7 +33,7 @@ func spoolGate(t *testing.T, d *docker, spool string) (*httptest.Server, string)
 
 	for name, secret := range map[string]string{"jane": token, "blog": blogToken} {
 		sum := sha256.Sum256([]byte(secret))
-		file := `{"token_sha256": "` + hex.EncodeToString(sum[:]) + `", "owner": {"label": "com.docker.compose.project", "value": "` + name + `"}, "prefixes": ["` + name + `-", "` + name + `_"], "images": ["quire-sites/` + name + `/"]}`
+		file := `{"version": 1, "token_sha256": "` + hex.EncodeToString(sum[:]) + `", "owner": {"label": "com.docker.compose.project", "value": "` + name + `"}, "prefixes": ["` + name + `-", "` + name + `_"], "images": ["quire-sites/` + name + `/"]}`
 
 		if err := os.WriteFile(filepath.Join(scopes, name+".json"), []byte(file), 0o600); err != nil {
 			t.Fatal(err)

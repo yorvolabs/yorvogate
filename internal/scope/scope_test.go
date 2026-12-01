@@ -75,7 +75,7 @@ func testStore(t *testing.T, dir string, tokenless bool) reloading {
 }
 
 func jane() string {
-	return `{"token_sha256": "` + digest(token) + `", "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-", "jane_"]}`
+	return `{"version": 1, "token_sha256": "` + digest(token) + `", "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-", "jane_"]}`
 }
 
 func TestAScopeIsItsTokens(t *testing.T) {
@@ -162,11 +162,12 @@ func TestScopeFilesAreChecked(t *testing.T) {
 		"a network key unknown":   strings.Replace(jane(), `"prefixes"`, `"networks": {"link": {"mac": "x"}}, "prefixes"`, 1),
 		"a subnet not a network":  strings.Replace(jane(), `"prefixes"`, `"subnets": ["10.213.0.33/27"], "prefixes"`, 1),
 		"an address as a subnet":  strings.Replace(jane(), `"prefixes"`, `"subnets": ["10.213.0.32"], "prefixes"`, 1),
-		"a newer format":          strings.Replace(jane(), `"prefixes"`, `"version": 2, "prefixes"`, 1),
-		"format 0":                strings.Replace(jane(), `"prefixes"`, `"version": 0, "prefixes"`, 1),
+		"a newer format":          strings.Replace(jane(), `"version": 1`, `"version": 2`, 1),
+		"format 0":                strings.Replace(jane(), `"version": 1`, `"version": 0`, 1),
 		"an egress not none":      strings.Replace(jane(), `"prefixes"`, `"egress": "proxy", "prefixes"`, 1),
 		"egress in uppercase":     strings.Replace(jane(), `"prefixes"`, `"egress": "NONE", "prefixes"`, 1),
-		"a format as a string":    strings.Replace(jane(), `"prefixes"`, `"version": "1", "prefixes"`, 1),
+		"no version":              strings.Replace(jane(), `"version": 1, `, "", 1),
+		"a format as a string":    strings.Replace(jane(), `"version": 1`, `"version": "1"`, 1),
 	}
 
 	for name, content := range cases {
@@ -186,7 +187,7 @@ func TestEveryTokenIsComparedWithEverySlot(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "jane", jane())
 	write(t, dir, "broken", "{")
-	write(t, dir, "free", `{"owner": {"label": "com.docker.compose.project", "value": "free"}, "prefixes": ["free-"]}`)
+	write(t, dir, "free", `{"version": 1, "owner": {"label": "com.docker.compose.project", "value": "free"}, "prefixes": ["free-"]}`)
 	write(t, dir, "rotating", rotating(time.Now().Add(-time.Hour)))
 
 	calls := 0
@@ -228,7 +229,7 @@ func tok(name string) string {
 // rotating is a scope with token_sha256 "old", a token "new", and a token "expired" that expires at
 // a time.
 func rotating(expires time.Time) string {
-	return `{"token_sha256": "` + digest(tok("old")) + `", "tokens": [{"sha256": "` + digest(tok("new")) + `"}, {"sha256": "` + digest(tok("expired")) + `", "expires": "` + expires.UTC().Format(time.RFC3339) + `"}], "owner": {"label": "com.docker.compose.project", "value": "rotating"}, "prefixes": ["rotating-"]}`
+	return `{"version": 1, "token_sha256": "` + digest(tok("old")) + `", "tokens": [{"sha256": "` + digest(tok("new")) + `"}, {"sha256": "` + digest(tok("expired")) + `", "expires": "` + expires.UTC().Format(time.RFC3339) + `"}], "owner": {"label": "com.docker.compose.project", "value": "rotating"}, "prefixes": ["rotating-"]}`
 }
 
 // During a rotation each of a scope's tokens is the scope; one past its expiry is refused like a
@@ -298,21 +299,21 @@ func TestAScopesTokensAndPeers(t *testing.T) {
 		folder     Folder
 		want       string // "" when valid
 	}{
-		{"tokens alone", `{"tokens": ` + entries(2) + `, ` + owner + `}`, Folder{Listener: "sites"}, ""},
-		{"eight with token_sha256", `{"token_sha256": "` + digest(token) + `", "tokens": ` + entries(7) + `, ` + owner + `}`, Folder{Listener: "sites"}, ""},
-		{"nine with token_sha256", `{"token_sha256": "` + digest(token) + `", "tokens": ` + entries(8) + `, ` + owner + `}`, Folder{Listener: "sites"}, "tokens: at most 8, token_sha256 included"},
-		{"nine tokens", `{"tokens": ` + entries(9) + `, ` + owner + `}`, Folder{Listener: "sites"}, "tokens: at most 8"},
-		{"a token twice", `{"tokens": [{"sha256": "` + digest("a") + `"}, {"sha256": "` + digest("a") + `"}], ` + owner + `}`, Folder{Listener: "sites"}, "is listed twice"},
-		{"token_sha256 in tokens too", `{"token_sha256": "` + digest("a") + `", "tokens": [{"sha256": "` + digest("a") + `"}], ` + owner + `}`, Folder{Listener: "sites"}, "is listed twice (token_sha256 included)"},
-		{"not a digest", `{"tokens": [{"sha256": "abc"}], ` + owner + `}`, Folder{Listener: "sites"}, `tokens: "abc" must be`},
-		{"no token", `{` + owner + `}`, Folder{Listener: "sites"}, "token_sha256: the token's SHA-256"},
-		{"already expired", `{"tokens": [{"sha256": "` + digest("a") + `", "expires": "2020-01-01T00:00:00Z"}], ` + owner + `}`, Folder{Listener: "sites"}, ""},
-		{"an expiry that isn't RFC 3339", `{"tokens": [{"sha256": "` + digest("a") + `", "expires": "tomorrow"}], ` + owner + `}`, Folder{Listener: "sites"}, "expires"},
-		{"peer users on a unix address", `{"token_sha256": "` + digest(token) + `", "peer_uids": [1000, 0], ` + owner + `}`, unix, ""},
-		{"peer users elsewhere", `{"token_sha256": "` + digest(token) + `", "peer_uids": [1000], ` + owner + `}`, Folder{Listener: "sites"}, "peer_uids: only a scope whose listeners are all on a unix address"},
-		{"peer users required", `{"token_sha256": "` + digest(token) + `", ` + owner + `}`, Folder{Listener: "sites", PeerUIDs: true, RequirePeerUIDs: true}, "peer_uids: listener sites requires them"},
-		{"a peer user twice", `{"token_sha256": "` + digest(token) + `", "peer_uids": [1000, 1000], ` + owner + `}`, unix, "peer_uids: 1000 is listed twice"},
-		{"a negative peer user", `{"token_sha256": "` + digest(token) + `", "peer_uids": [-1], ` + owner + `}`, unix, "peer_uids"},
+		{"tokens alone", `{"version": 1, "tokens": ` + entries(2) + `, ` + owner + `}`, Folder{Listener: "sites"}, ""},
+		{"eight with token_sha256", `{"version": 1, "token_sha256": "` + digest(token) + `", "tokens": ` + entries(7) + `, ` + owner + `}`, Folder{Listener: "sites"}, ""},
+		{"nine with token_sha256", `{"version": 1, "token_sha256": "` + digest(token) + `", "tokens": ` + entries(8) + `, ` + owner + `}`, Folder{Listener: "sites"}, "tokens: at most 8, token_sha256 included"},
+		{"nine tokens", `{"version": 1, "tokens": ` + entries(9) + `, ` + owner + `}`, Folder{Listener: "sites"}, "tokens: at most 8"},
+		{"a token twice", `{"version": 1, "tokens": [{"sha256": "` + digest("a") + `"}, {"sha256": "` + digest("a") + `"}], ` + owner + `}`, Folder{Listener: "sites"}, "is listed twice"},
+		{"token_sha256 in tokens too", `{"version": 1, "token_sha256": "` + digest("a") + `", "tokens": [{"sha256": "` + digest("a") + `"}], ` + owner + `}`, Folder{Listener: "sites"}, "is listed twice (token_sha256 included)"},
+		{"not a digest", `{"version": 1, "tokens": [{"sha256": "abc"}], ` + owner + `}`, Folder{Listener: "sites"}, `tokens: "abc" must be`},
+		{"no token", `{"version": 1, ` + owner + `}`, Folder{Listener: "sites"}, "token_sha256: the token's SHA-256"},
+		{"already expired", `{"version": 1, "tokens": [{"sha256": "` + digest("a") + `", "expires": "2020-01-01T00:00:00Z"}], ` + owner + `}`, Folder{Listener: "sites"}, ""},
+		{"an expiry that isn't RFC 3339", `{"version": 1, "tokens": [{"sha256": "` + digest("a") + `", "expires": "tomorrow"}], ` + owner + `}`, Folder{Listener: "sites"}, "expires"},
+		{"peer users on a unix address", `{"version": 1, "token_sha256": "` + digest(token) + `", "peer_uids": [1000, 0], ` + owner + `}`, unix, ""},
+		{"peer users elsewhere", `{"version": 1, "token_sha256": "` + digest(token) + `", "peer_uids": [1000], ` + owner + `}`, Folder{Listener: "sites"}, "peer_uids: only a scope whose listeners are all on a unix address"},
+		{"peer users required", `{"version": 1, "token_sha256": "` + digest(token) + `", ` + owner + `}`, Folder{Listener: "sites", PeerUIDs: true, RequirePeerUIDs: true}, "peer_uids: listener sites requires them"},
+		{"a peer user twice", `{"version": 1, "token_sha256": "` + digest(token) + `", "peer_uids": [1000, 1000], ` + owner + `}`, unix, "peer_uids: 1000 is listed twice"},
+		{"a negative peer user", `{"version": 1, "token_sha256": "` + digest(token) + `", "peer_uids": [-1], ` + owner + `}`, unix, "peer_uids"},
 	} {
 		dir := t.TempDir()
 		write(t, dir, "jane", c.file)
@@ -332,7 +333,7 @@ func TestAScopesTokensAndPeers(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	write(t, dir, "jane", `{"token_sha256": "`+digest(token)+`", "peer_uids": [`+strings.Join(uids, ",")+`], `+owner+`}`)
+	write(t, dir, "jane", `{"version": 1, "token_sha256": "`+digest(token)+`", "peer_uids": [`+strings.Join(uids, ",")+`], `+owner+`}`)
 	if _, err := (reloading{t, NewRegistry([]Folder{{Listener: "sites", Dir: dir, PeerUIDs: true}}, "").Store("sites")}).Get("jane"); err == nil || !strings.Contains(err.Error(), "peer_uids: at most 32") {
 		t.Errorf("33 peer users: %v", err)
 	}
@@ -462,7 +463,7 @@ func TestAliasLengths(t *testing.T) {
 
 // scopeFile is a scope with its own owner value, prefixes and image namespace.
 func scopeFile(owner, prefix, images string) string {
-	return `{"token_sha256": "` + digest(token) + `", "owner": {"label": "com.docker.compose.project", "value": "` + owner + `"}, "prefixes": ["` + prefix + `-", "` + prefix + `_"], "images": ["` + images + `"]}`
+	return `{"version": 1, "token_sha256": "` + digest(token) + `", "owner": {"label": "com.docker.compose.project", "value": "` + owner + `"}, "prefixes": ["` + prefix + `-", "` + prefix + `_"], "images": ["` + images + `"]}`
 }
 
 // Tenants' names nest (sites jane and jane-blog): both are valid, and a name is the scope's with the
@@ -615,9 +616,9 @@ func TestLabelsOfAnotherScope(t *testing.T) {
 // A scope with its own socket needs no token; one sent with each request does.
 func TestATokenIsOptionalOnlyWithASocket(t *testing.T) {
 	dir := t.TempDir()
-	write(t, dir, "jane", `{"owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`)
+	write(t, dir, "jane", `{"version": 1, "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`)
 	write(t, dir, "blog", scopeFile("blog", "blog", "quire-sites/blog/"))
-	write(t, dir, "bad", `{"token_sha256": "abc", "owner": {"label": "com.docker.compose.project", "value": "bad"}, "prefixes": ["bad-"]}`)
+	write(t, dir, "bad", `{"version": 1, "token_sha256": "abc", "owner": {"label": "com.docker.compose.project", "value": "bad"}, "prefixes": ["bad-"]}`)
 
 	if _, err := testStore(t, dir, false).Get("jane"); err == nil {
 		t.Error("a scope without a token, where each request sends one")
@@ -668,23 +669,19 @@ func TestBuilders(t *testing.T) {
 	}
 }
 
-// A scope file says its format; one without is valid (read as version 1), and named as unversioned.
+// A scope file says its format; one without is refused, saying what to add.
 func TestScopeFormatVersions(t *testing.T) {
 	dir := t.TempDir()
-	write(t, dir, "jane", strings.Replace(jane(), `"prefixes"`, `"version": 1, "prefixes"`, 1))
-	write(t, dir, "old", scopeFile("old", "old", "old/"))
+	write(t, dir, "jane", jane())
+	write(t, dir, "old", strings.Replace(scopeFile("old", "old", "old/"), `"version": 1, `, "", 1))
 	store := testStore(t, dir, false)
 
 	if _, err := store.Get("jane"); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := store.Get("old"); err != nil {
-		t.Fatal(err)
-	}
-
-	if got := store.Unversioned(); len(got) != 1 || got[0] != "old" {
-		t.Errorf("unversioned: %v", got)
+	if _, err := store.Get("old"); err == nil || !strings.Contains(err.Error(), `version: required (add "version": 1;`) {
+		t.Errorf("a scope file without a version: %v", err)
 	}
 }
 

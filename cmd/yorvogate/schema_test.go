@@ -132,6 +132,7 @@ func TestTheSchemasRefuseMistakes(t *testing.T) {
 
 	for name, content := range map[string]string{
 		"a newer format":          strings.Replace(jane, `"version": 1`, `"version": 2`, 1),
+		"no version":              strings.Replace(jane, `"version": 1, `, "", 1),
 		"an unknown key":          strings.Replace(jane, `"prefixes"`, `"privileged": true, "prefixes"`, 1),
 		"no prefixes":             strings.Replace(jane, `["jane-"]`, `[]`, 1),
 		"a prefix of any name":    strings.Replace(jane, `"jane-"`, `"jane"`, 1),

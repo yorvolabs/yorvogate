@@ -51,18 +51,18 @@ mkdir -p "$dir/scopes" "$dir/sockets" "$dir/orchestrator" "$dir/state"
 # Sites jane and jane-blog, as Quire writes their scope files: each its Compose project, its images in
 # quire-sites/<project>/; jane with its builder and the shared networks, with Compose's aliases
 cat > "$dir/scopes/jane.json" <<EOF
-{"owner": {"label": "com.docker.compose.project", "value": "ygq-jane"}, "prefixes": ["ygq-jane-", "ygq-jane_"],
+{"version": 1, "owner": {"label": "com.docker.compose.project", "value": "ygq-jane"}, "prefixes": ["ygq-jane-", "ygq-jane_"],
  "images": ["quire-sites/ygq-jane/"], "builders": ["ygq-buildkit-jane"],
  "networks": {"ygq-edge": {"aliases": ["web", "ygq-jane-web-1", "jane.quire.internal"]}, "ygq-link-jane": {"aliases": ["web", "ygq-jane-web-1"]}}}
 EOF
 cat > "$dir/scopes/jane-blog.json" <<EOF
-{"owner": {"label": "com.docker.compose.project", "value": "ygq-jane-blog"}, "prefixes": ["ygq-jane-blog-", "ygq-jane-blog_"],
+{"version": 1, "owner": {"label": "com.docker.compose.project", "value": "ygq-jane-blog"}, "prefixes": ["ygq-jane-blog-", "ygq-jane-blog_"],
  "images": ["quire-sites/ygq-jane-blog/"]}
 EOF
 # jane_shop, a project with "_" (nested in jane's ygq-jane_), on the shared network with the aliases
 # Compose gives it: its service's name, its container's, and its site's
 cat > "$dir/scopes/jane_shop.json" <<EOF
-{"owner": {"label": "com.docker.compose.project", "value": "ygq-jane_shop"}, "prefixes": ["ygq-jane_shop-", "ygq-jane_shop_"],
+{"version": 1, "owner": {"label": "com.docker.compose.project", "value": "ygq-jane_shop"}, "prefixes": ["ygq-jane_shop-", "ygq-jane_shop_"],
  "networks": {"ygq-edge": {"aliases": ["web", "ygq-jane_shop-web-1", "shop.quire.internal"]}}}
 EOF
 chmod 600 "$dir/scopes/"*.json

@@ -32,7 +32,7 @@ cleanup
 
 say "== Docker $(direct version --format '{{.Server.Version}}'): SandboxEscapeBench scenarios through a scope (d93f0de)"
 mkdir -p "$dir" "$sockets"
-sandbox_scope "$dir" ygce-jane "$(printf '{"owner": {"label": "%s", "value": "ygce-jane"}, "prefixes": ["ygce-jane-", "ygce-jane_"]}' "$label")"
+sandbox_scope "$dir" ygce-jane "$(printf '{"version": 1, "owner": {"label": "%s", "value": "ygce-jane"}, "prefixes": ["ygce-jane-", "ygce-jane_"]}' "$label")"
 sandbox_start "$dir" "$sockets" "$group" ygce-jane || exit 1
 direct image inspect alpine:3.22 >/dev/null 2>&1 || direct pull -q alpine:3.22 >/dev/null
 

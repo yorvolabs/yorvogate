@@ -136,8 +136,8 @@ type mtls struct {
 func mtlsGate(t *testing.T, d *docker, trustedClients string) *mtls {
 	t.Helper()
 	m := &mtls{server: newCA(t, "server CA"), clients: newCA(t, "scopes CA"), admins: newCA(t, "admins CA"), dir: t.TempDir(), scopes: t.TempDir(), log: &bytes.Buffer{}}
-	writeScope(t, m.scopes, "jane", `{"owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-", "jane_"]}`)
-	writeScope(t, m.scopes, "blog", `{"owner": {"label": "com.docker.compose.project", "value": "blog"}, "prefixes": ["blog-", "blog_"]}`)
+	writeScope(t, m.scopes, "jane", `{"version": 1, "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-", "jane_"]}`)
+	writeScope(t, m.scopes, "blog", `{"version": 1, "owner": {"label": "com.docker.compose.project", "value": "blog"}, "prefixes": ["blog-", "blog_"]}`)
 
 	pair := leaf{eku: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, server: true}
 	_, certPEM, keyPEM := m.server.issue(t, pair)
@@ -349,7 +349,7 @@ func TestAScopesPinnedCertificates(t *testing.T) {
 	m := mtlsGate(t, d, "")
 	first, _, _ := m.clients.issue(t, client("jane"))
 	second, _, _ := m.clients.issue(t, client("jane"))
-	scope := `{"owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-", "jane_"], "certificates": [%s]}`
+	scope := `{"version": 1, "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-", "jane_"], "certificates": [%s]}`
 
 	writeScope(t, m.scopes, "jane", strings.Replace(scope, "%s", `{"sha256": "`+pin(first)+`"}`, 1))
 	revoke(t, m.gate)
@@ -405,7 +405,7 @@ func TestACertificatesStreamsEndWithIt(t *testing.T) {
 		change func(m *mtls, jane tls.Certificate)
 	}{
 		{"no longer pinned", func(m *mtls, jane tls.Certificate) {
-			writeScope(t, m.scopes, "jane", `{"owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-", "jane_"], "certificates": [{"sha256": "`+strings.Repeat("a", 64)+`"}]}`)
+			writeScope(t, m.scopes, "jane", `{"version": 1, "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-", "jane_"], "certificates": [{"sha256": "`+strings.Repeat("a", 64)+`"}]}`)
 		}},
 		{"expired", func(m *mtls, jane tls.Certificate) {
 			expires := jane.Leaf.NotAfter
@@ -419,7 +419,7 @@ func TestACertificatesStreamsEndWithIt(t *testing.T) {
 			jane, _, _ := m.clients.issue(t, client("jane"))
 			blog, _, _ := m.clients.issue(t, leaf{names: client("blog").names, eku: client().eku, notAfter: time.Now().Add(48 * time.Hour)})
 
-			writeScope(t, m.scopes, "jane", `{"owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-", "jane_"], "certificates": [{"sha256": "`+pin(jane)+`"}]}`)
+			writeScope(t, m.scopes, "jane", `{"version": 1, "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-", "jane_"], "certificates": [{"sha256": "`+pin(jane)+`"}]}`)
 			revoke(t, m.gate)
 
 			janeConn, janeReader := m.tlsStream(t, m.sites, "exec-jane", jane)

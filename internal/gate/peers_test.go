@@ -57,7 +57,7 @@ func janeWithPeers(uids string) string {
 		peers = `"peer_uids": [` + uids + `], `
 	}
 
-	return `{"token_sha256": "` + sha(token) + `", ` + peers + `"owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-", "jane_"]}`
+	return `{"version": 1, "token_sha256": "` + sha(token) + `", ` + peers + `"owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-", "jane_"]}`
 }
 
 // getUnix sends a request as jane over the unix socket: its status and YorvoGate's message.

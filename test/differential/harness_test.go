@@ -28,6 +28,7 @@ const token = "a-long-random-token-0123456789abcdef"
 
 // The scope the suite's requests are sent as, and its neighbour, whose objects are in the world.
 const janeScope = `{
+	"version": 1,
 	"token_sha256": "%s",
 	"owner": {"label": "com.docker.compose.project", "value": "jane"},
 	"prefixes": ["jane-", "jane_"],
@@ -35,6 +36,7 @@ const janeScope = `{
 }`
 
 const blogScope = `{
+	"version": 1,
 	"token_sha256": "` + "0000000000000000000000000000000000000000000000000000000000000000" + `",
 	"owner": {"label": "com.docker.compose.project", "value": "blog"},
 	"prefixes": ["blog-", "blog_"],

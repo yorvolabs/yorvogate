@@ -24,9 +24,9 @@ func TestAuthFailuresAreAnsweredAlikeAndLoggedApart(t *testing.T) {
 	digest := func(s string) string { sum := sha256.Sum256([]byte(s)); return hex.EncodeToString(sum[:]) }
 
 	for name, file := range map[string]string{
-		"jane":   `{"token_sha256": "` + digest(token) + `", "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`,
-		"old":    `{"tokens": [{"sha256": "` + digest(blogToken) + `", "expires": "2020-01-01T00:00:00Z"}], "owner": {"label": "com.docker.compose.project", "value": "old"}, "prefixes": ["old-"]}`,
-		"broken": `{"token_sha256": "` + digest(token) + `", "owner": {}}`,
+		"jane":   `{"version": 1, "token_sha256": "` + digest(token) + `", "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`,
+		"old":    `{"version": 1, "tokens": [{"sha256": "` + digest(blogToken) + `", "expires": "2020-01-01T00:00:00Z"}], "owner": {"label": "com.docker.compose.project", "value": "old"}, "prefixes": ["old-"]}`,
+		"broken": `{"version": 1, "token_sha256": "` + digest(token) + `", "owner": {}}`,
 	} {
 		if err := os.WriteFile(filepath.Join(scopes, name+".json"), []byte(file), 0o600); err != nil {
 			t.Fatal(err)

@@ -31,7 +31,7 @@ func limitedGate(t *testing.T, d *docker, limits string, unauthenticated int) (s
 	scopes := t.TempDir()
 	write := func(name, tok string) {
 		sum := sha256.Sum256([]byte(tok))
-		file := `{"token_sha256": "` + hex.EncodeToString(sum[:]) + `", "owner": {"label": "com.docker.compose.project", "value": "` + name + `"}, "prefixes": ["` + name + `-"], "images": ["quire-sites/` + name + `/"]}`
+		file := `{"version": 1, "token_sha256": "` + hex.EncodeToString(sum[:]) + `", "owner": {"label": "com.docker.compose.project", "value": "` + name + `"}, "prefixes": ["` + name + `-"], "images": ["quire-sites/` + name + `/"]}`
 
 		if err := os.WriteFile(filepath.Join(scopes, name+".json"), []byte(file), 0o600); err != nil {
 			t.Fatal(err)
