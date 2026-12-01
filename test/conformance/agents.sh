@@ -39,10 +39,10 @@ cleanup
 
 say "== Docker $(direct version --format '{{.Server.Version}}'): an agent's socket (docs/agents.md)"
 for agent in ygca-ana ygca-bob; do
-	sandbox_scope "$dir" "$agent" "$(printf '{"owner": {"label": "%s", "value": "%s"}, "prefixes": ["%s-", "%s_"], "images": ["agents/%s/"]}' "$label" "$agent" "$agent" "$agent" "$agent")"
+	sandbox_scope "$dir" "$agent" "$(printf '{"version": 1, "owner": {"label": "%s", "value": "%s"}, "prefixes": ["%s-", "%s_"], "images": ["agents/%s/"]}' "$label" "$agent" "$agent" "$agent" "$agent")"
 done
 # Eve: no way out but the proxy on the shared internal network ygca-egress (ygca-out has one)
-sandbox_scope "$dir" ygca-eve "$(printf '{"owner": {"label": "%s", "value": "ygca-eve"}, "prefixes": ["ygca-eve-", "ygca-eve_"], "networks": {"ygca-egress": {}, "ygca-out": {}}, "egress": "none"}' "$label")"
+sandbox_scope "$dir" ygca-eve "$(printf '{"version": 1, "owner": {"label": "%s", "value": "ygca-eve"}, "prefixes": ["ygca-eve-", "ygca-eve_"], "networks": {"ygca-egress": {}, "ygca-out": {}}, "egress": "none"}' "$label")"
 
 sandbox_start "$dir" "$sockets" "$group" ygca-ana ygca-bob ygca-eve
 

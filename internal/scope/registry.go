@@ -111,8 +111,6 @@ type folderView struct {
 	unknown map[string]error
 	// The SHA-256 of each scope file, as read
 	digests map[string]string
-	// The valid scopes whose files have no version
-	unversioned []string
 }
 
 // index is every claim of the snapshot (accepted and reserved), by what is claimed: whose it is.
@@ -566,18 +564,12 @@ func resolve(folders []Folder, loaded []map[string]entry, held map[string]claims
 				s := *e.scope
 				s.index = idx
 				view.views[name] = &s
-
-				if s.Version == nil {
-					view.unversioned = append(view.unversioned, name)
-				}
 			}
 		}
 
 		for name, err := range view.errors {
 			view.unknown[name] = fmt.Errorf("%w: %w", ErrUnknown, err)
 		}
-
-		sort.Strings(view.unversioned)
 
 		snap.folders[i] = view
 	}

@@ -53,14 +53,14 @@ func TestCheckReadsTheConfigurationAndEveryScope(t *testing.T) {
 	_ = os.Mkdir(scopes, 0o700)
 	configFile := filepath.Join(dir, "yorvogate.yaml")
 	_ = os.WriteFile(configFile, []byte("version: 1\nupstream: unix:///var/run/docker.sock\nlisteners:\n  - {name: server, address: 'tcp://127.0.0.1:2375', mode: trusted, allow: {system: read}}\n  - {name: sites, address: 'tcp://127.0.0.1:2376', mode: scoped, scopes: "+scopes+"}\n"), 0o600)
-	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(`{"token_sha256": "`+strings.Repeat("a", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`), 0o600)
+	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(`{"version": 1, "token_sha256": "`+strings.Repeat("a", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`), 0o600)
 
 	var out, errs bytes.Buffer
 	if code := run([]string{"check", "--config", configFile}, &out, &errs); code != 0 || !strings.Contains(out.String(), "sites (scoped, tcp://127.0.0.1:2376): ok, 1 scopes") {
 		t.Fatalf("%d %q %q", code, out.String(), errs.String())
 	}
 
-	_ = os.WriteFile(filepath.Join(scopes, "blog.json"), []byte(`{"owner": {}}`), 0o600)
+	_ = os.WriteFile(filepath.Join(scopes, "blog.json"), []byte(`{"version": 1, "owner": {}}`), 0o600)
 	out.Reset()
 
 	if code := run([]string{"check", "--config", configFile}, &out, &errs); code != 1 || !strings.Contains(errs.String(), "blog.json") {
@@ -79,8 +79,8 @@ func TestCheckRefusesCrossListenerCollision(t *testing.T) {
 	// Two scopes on two listeners that share the owner label "shared": each passes its own folder,
 	// but one listener's scope could then reach the other's objects. Neither held it: both are
 	// refused, and check names both.
-	_ = os.WriteFile(filepath.Join(a, "alpha.json"), []byte(`{"token_sha256": "`+strings.Repeat("a", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "shared"}, "prefixes": ["alpha-"]}`), 0o600)
-	_ = os.WriteFile(filepath.Join(b, "beta.json"), []byte(`{"token_sha256": "`+strings.Repeat("b", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "shared"}, "prefixes": ["beta-"]}`), 0o600)
+	_ = os.WriteFile(filepath.Join(a, "alpha.json"), []byte(`{"version": 1, "token_sha256": "`+strings.Repeat("a", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "shared"}, "prefixes": ["alpha-"]}`), 0o600)
+	_ = os.WriteFile(filepath.Join(b, "beta.json"), []byte(`{"version": 1, "token_sha256": "`+strings.Repeat("b", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "shared"}, "prefixes": ["beta-"]}`), 0o600)
 
 	var out, errs bytes.Buffer
 	if code := run([]string{"check", "--config", configFile}, &out, &errs); code != 1 || !strings.Contains(errs.String(), "owner: com.docker.compose.project=shared") || !strings.Contains(errs.String(), "alpha.json") || !strings.Contains(errs.String(), "beta.json") {
@@ -98,8 +98,8 @@ func TestCheckNestedScopesOnTwoListeners(t *testing.T) {
 	state := filepath.Join(dir, "state.json")
 	configFile := filepath.Join(dir, "yorvogate.yaml")
 	_ = os.WriteFile(configFile, []byte("version: 1\nupstream: unix:///var/run/docker.sock\nstate_file: "+state+"\nlisteners:\n  - {name: one, address: 'tcp://127.0.0.1:2376', mode: scoped, scopes: "+a+"}\n  - {name: two, address: 'tcp://127.0.0.1:2377', mode: scoped, scopes: "+b+"}\n"), 0o600)
-	_ = os.WriteFile(filepath.Join(a, "jane.json"), []byte(`{"token_sha256": "`+strings.Repeat("a", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`), 0o600)
-	_ = os.WriteFile(filepath.Join(b, "jane-blog.json"), []byte(`{"token_sha256": "`+strings.Repeat("b", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "jane-blog"}, "prefixes": ["jane-blog-"]}`), 0o600)
+	_ = os.WriteFile(filepath.Join(a, "jane.json"), []byte(`{"version": 1, "token_sha256": "`+strings.Repeat("a", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`), 0o600)
+	_ = os.WriteFile(filepath.Join(b, "jane-blog.json"), []byte(`{"version": 1, "token_sha256": "`+strings.Repeat("b", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "jane-blog"}, "prefixes": ["jane-blog-"]}`), 0o600)
 
 	var out, errs bytes.Buffer
 	if code := run([]string{"check", "--config", configFile}, &out, &errs); code != 0 || strings.Contains(out.String(), "state_file") {
@@ -111,7 +111,7 @@ func TestCheckNestedScopesOnTwoListeners(t *testing.T) {
 		t.Error("check wrote the state file")
 	}
 
-	_ = os.WriteFile(filepath.Join(b, "jane-blog.json"), []byte(`{"token_sha256": `), 0o600)
+	_ = os.WriteFile(filepath.Join(b, "jane-blog.json"), []byte(`{"version": 1, "token_sha256": `), 0o600)
 	out.Reset()
 
 	if code := run([]string{"check", "--config", configFile}, &out, &errs); code != 1 || !strings.Contains(errs.String(), "jane-blog.json") {
@@ -127,7 +127,7 @@ func TestCheckAllowsSameScopesOnTwoListeners(t *testing.T) {
 	// One scopes folder served by two listeners (a token one and a socket one): the same scope on
 	// both, which is allowed — a client is that one scope either way.
 	_ = os.WriteFile(configFile, []byte("version: 1\nupstream: unix:///var/run/docker.sock\nlisteners:\n  - {name: tenants, address: 'tcp://127.0.0.1:2376', mode: scoped, scopes: "+scopes+"}\n  - {name: sockets, scope_sockets: "+filepath.Join(dir, "sock")+", socket_group: '0', mode: scoped, scopes: "+scopes+"}\n"), 0o600)
-	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(`{"token_sha256": "`+strings.Repeat("a", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`), 0o600)
+	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(`{"version": 1, "token_sha256": "`+strings.Repeat("a", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`), 0o600)
 
 	var out, errs bytes.Buffer
 	if code := run([]string{"check", "--config", configFile}, &out, &errs); code != 0 {
@@ -142,7 +142,7 @@ func TestCheckWarnsOnDangerousConfig(t *testing.T) {
 	configFile := filepath.Join(dir, "yorvogate.yaml")
 	// A scoped TCP listener open to the world in cleartext, with privileged builders allowed: valid (it says so), but dangerous.
 	_ = os.WriteFile(configFile, []byte("version: 1\nupstream: unix:///var/run/docker.sock\nlisteners:\n  - {name: sites, address: 'tcp://0.0.0.0:2376', plaintext: i-understand, mode: scoped, scopes: "+scopes+", allow_privileged_builders: true}\n"), 0o600)
-	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(`{"token_sha256": "`+strings.Repeat("a", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`), 0o600)
+	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(`{"version": 1, "token_sha256": "`+strings.Repeat("a", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`), 0o600)
 
 	var out, errs bytes.Buffer
 	if code := run([]string{"check", "--config", configFile}, &out, &errs); code != 0 {
@@ -275,7 +275,7 @@ func TestServeScopeSockets(t *testing.T) {
 	scopes, sockets := filepath.Join(dir, "scopes"), filepath.Join(dir, "s")
 	_ = os.Mkdir(scopes, 0o700)
 	_ = os.Mkdir(sockets, 0o700)
-	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(`{"owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`), 0o600)
+	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(`{"version": 1, "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`), 0o600)
 
 	configFile := filepath.Join(dir, "yorvogate.yaml")
 	_ = os.WriteFile(configFile, []byte("version: 1\nupstream: unix://"+upstream+"\nlisteners:\n  - {name: sites, scope_sockets: "+sockets+", mode: scoped, scopes: "+scopes+"}\n"), 0o600)
@@ -317,7 +317,7 @@ func TestServeScopeSockets(t *testing.T) {
 		t.Fatalf("on jane's socket: %q", answer)
 	}
 
-	_ = os.WriteFile(filepath.Join(scopes, "blog.json"), []byte(`{"owner": {"label": "com.docker.compose.project", "value": "blog"}, "prefixes": ["blog-"]}`), 0o600)
+	_ = os.WriteFile(filepath.Join(scopes, "blog.json"), []byte(`{"version": 1, "owner": {"label": "com.docker.compose.project", "value": "blog"}, "prefixes": ["blog-"]}`), 0o600)
 	_ = syscall.Kill(os.Getpid(), syscall.SIGHUP)
 
 	if answer := ping("blog"); answer != "OK" {
@@ -340,18 +340,16 @@ func TestServeScopeSockets(t *testing.T) {
 	}
 }
 
-// check names what has no version, and refuses what has one it doesn't read.
+// check refuses a configuration or a scope file without a version, or with one it doesn't read.
 func TestCheckFormatVersions(t *testing.T) {
 	dir := t.TempDir()
 	scopes := filepath.Join(dir, "scopes")
 	_ = os.Mkdir(scopes, 0o700)
 	configFile := filepath.Join(dir, "yorvogate.yaml")
 	body := "version: 1\nupstream: unix:///var/run/docker.sock\nlisteners:\n  - {name: sites, address: 'tcp://127.0.0.1:2376', mode: scoped, scopes: " + scopes + "}\n"
-	_ = os.WriteFile(configFile, []byte(body), 0o600)
-	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(`{"token_sha256": "`+strings.Repeat("a", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`), 0o600)
+	versioned := `{"version": 1, "token_sha256": "` + strings.Repeat("a", 64) + `", "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`
+	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(versioned), 0o600)
 
-	// A configuration without a version is refused from 0.4; a scope file without one is still read,
-	// with a warning
 	_ = os.WriteFile(configFile, []byte(strings.Replace(body, "version: 1\n", "", 1)), 0o600)
 
 	var out, errs bytes.Buffer
@@ -363,18 +361,19 @@ func TestCheckFormatVersions(t *testing.T) {
 	out.Reset()
 	errs.Reset()
 
-	if code := run([]string{"check", "--config", configFile}, &out, &errs); code != 0 || !strings.Contains(out.String(), "1 scope files have no version (jane)") || strings.Contains(out.String(), "0.4") {
-		t.Fatalf("a scope file without a version: %d %q %q", code, out.String(), errs.String())
-	}
-
-	_ = os.WriteFile(configFile, []byte(body), 0o600)
-	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(`{"version": 1, "token_sha256": "`+strings.Repeat("a", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`), 0o600)
-	out.Reset()
-
-	if code := run([]string{"check", "--config", configFile}, &out, &errs); code != 0 || strings.Contains(out.String(), "no version") {
+	if code := run([]string{"check", "--config", configFile}, &out, &errs); code != 0 || strings.Contains(out.String()+errs.String(), "version") {
 		t.Fatalf("versioned: %d %q %q", code, out.String(), errs.String())
 	}
 
+	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(strings.Replace(versioned, `"version": 1, `, "", 1)), 0o600)
+	out.Reset()
+	errs.Reset()
+
+	if code := run([]string{"check", "--config", configFile}, &out, &errs); code != 1 || !strings.Contains(out.String()+errs.String(), `jane.json: version: required (add "version": 1;`) {
+		t.Fatalf("a scope file without a version: %d %q %q", code, out.String(), errs.String())
+	}
+
+	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(versioned), 0o600)
 	_ = os.WriteFile(configFile, []byte(strings.Replace(body, "version: 1", "version: 2", 1)), 0o600)
 	errs.Reset()
 
@@ -392,8 +391,8 @@ func TestCheckNamesRegistriesNotListed(t *testing.T) {
 	configFile := filepath.Join(dir, "yorvogate.yaml")
 	config := "version: 1\nupstream: unix:///var/run/docker.sock\nlisteners:\n  - {name: sites, address: 'tcp://127.0.0.1:2376', mode: scoped, scopes: " + scopes + "%s}\n"
 	_ = os.WriteFile(configFile, []byte(strings.Replace(config, "%s", "", 1)), 0o600)
-	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(`{"token_sha256": "`+strings.Repeat("a", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"], "images": ["quire-sites/jane/", "ghcr.io/jane/", "ghcr.io/jane-tools/", "registry.local/jane/"]}`), 0o600)
-	_ = os.WriteFile(filepath.Join(scopes, "blog.json"), []byte(`{"token_sha256": "`+strings.Repeat("b", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "blog"}, "prefixes": ["blog-"], "images": ["quire-sites/blog/"]}`), 0o600)
+	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(`{"version": 1, "token_sha256": "`+strings.Repeat("a", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"], "images": ["quire-sites/jane/", "ghcr.io/jane/", "ghcr.io/jane-tools/", "registry.local/jane/"]}`), 0o600)
+	_ = os.WriteFile(filepath.Join(scopes, "blog.json"), []byte(`{"version": 1, "token_sha256": "`+strings.Repeat("b", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "blog"}, "prefixes": ["blog-"], "images": ["quire-sites/blog/"]}`), 0o600)
 
 	var out, errs bytes.Buffer
 	if code := run([]string{"check", "--config", configFile}, &out, &errs); code != 0 || !strings.Contains(out.String(), "  notice: scope jane's images are on ghcr.io, registry.local, which pulls.registries doesn't list: its pulls from there are refused\n") || strings.Contains(out.String(), "blog's") {
@@ -505,7 +504,7 @@ func TestCheckListsEgressLeaks(t *testing.T) {
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(func() { _ = server.Close() })
 
-	_ = os.WriteFile(filepath.Join(scopes, "ana.json"), []byte(`{"token_sha256": "`+strings.Repeat("a", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "ana"}, "prefixes": ["ana-", "ana_"], "egress": "none"}`), 0o600)
+	_ = os.WriteFile(filepath.Join(scopes, "ana.json"), []byte(`{"version": 1, "token_sha256": "`+strings.Repeat("a", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "ana"}, "prefixes": ["ana-", "ana_"], "egress": "none"}`), 0o600)
 	configFile := filepath.Join(dir, "yorvogate.yaml")
 	_ = os.WriteFile(configFile, []byte("version: 1\nupstream: unix://"+socket+"\nlisteners:\n  - {name: agents, address: 'tcp://127.0.0.1:2376', mode: scoped, scopes: "+scopes+"}\n"), 0o600)
 
@@ -523,8 +522,8 @@ func TestCheckReadsTLS(t *testing.T) {
 	certs := tlsFiles(t)
 	scopes := filepath.Join(dir, "scopes")
 	_ = os.Mkdir(scopes, 0o700)
-	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(`{"owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`), 0o600)
-	_ = os.WriteFile(filepath.Join(scopes, "blog.json"), []byte(`{"owner": {"label": "com.docker.compose.project", "value": "blog"}, "prefixes": ["blog-"], "certificates": [{"sha256": "`+strings.Repeat("b", 64)+`"}]}`), 0o600)
+	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(`{"version": 1, "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`), 0o600)
+	_ = os.WriteFile(filepath.Join(scopes, "blog.json"), []byte(`{"version": 1, "owner": {"label": "com.docker.compose.project", "value": "blog"}, "prefixes": ["blog-"], "certificates": [{"sha256": "`+strings.Repeat("b", 64)+`"}]}`), 0o600)
 
 	run := func(listeners string) (int, string, string) {
 		path := filepath.Join(dir, "yorvogate.yaml")
@@ -572,7 +571,7 @@ func TestCheckReadsTLS(t *testing.T) {
 
 	tlsPlain := "  - {name: sites, address: 'tcp://0.0.0.0:2376', mode: scoped, scopes: " + scopes + ", plaintext: i-understand, tls: {certificate: CERTS/server.pem, key: CERTS/server.key}}\n"
 	_ = os.Remove(filepath.Join(scopes, "blog.json"))
-	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(`{"token_sha256": "`+strings.Repeat("a", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`), 0o600)
+	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(`{"version": 1, "token_sha256": "`+strings.Repeat("a", 64)+`", "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`), 0o600)
 
 	if code, out, errs := run(tlsPlain); code != 0 || !strings.Contains(out, "whatever ends the TLS connection can replay them") || strings.Contains(out, "scopes without certificates") {
 		t.Errorf("plaintext over TLS, scoped: %d %s %s", code, out, errs)
@@ -588,7 +587,7 @@ func TestCheckNamesExpiringTokens(t *testing.T) {
 	configFile := filepath.Join(dir, "yorvogate.yaml")
 	_ = os.WriteFile(configFile, []byte("version: 1\nupstream: unix:///var/run/docker.sock\nlisteners:\n  - {name: sites, address: 'tcp://127.0.0.1:2376', mode: scoped, scopes: "+scopes+"}\n  - {name: own, scope_sockets: "+filepath.Join(dir, "sockets")+", mode: scoped, scopes: "+scopes+"}\n"), 0o600)
 	at := func(d time.Duration) string { return time.Now().Add(d).UTC().Format(time.RFC3339) }
-	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(`{"tokens": [{"sha256": "`+strings.Repeat("a", 64)+`", "expires": "`+at(-time.Hour)+`"}, {"sha256": "`+strings.Repeat("b", 64)+`", "expires": "`+at(3*24*time.Hour)+`"}, {"sha256": "`+strings.Repeat("c", 64)+`", "expires": "`+at(30*24*time.Hour)+`"}, {"sha256": "`+strings.Repeat("d", 64)+`"}], "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`), 0o600)
+	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(`{"version": 1, "tokens": [{"sha256": "`+strings.Repeat("a", 64)+`", "expires": "`+at(-time.Hour)+`"}, {"sha256": "`+strings.Repeat("b", 64)+`", "expires": "`+at(3*24*time.Hour)+`"}, {"sha256": "`+strings.Repeat("c", 64)+`", "expires": "`+at(30*24*time.Hour)+`"}, {"sha256": "`+strings.Repeat("d", 64)+`"}], "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}`), 0o600)
 
 	var out, errs bytes.Buffer
 	if code := run([]string{"check", "--config", configFile}, &out, &errs); code != 0 ||

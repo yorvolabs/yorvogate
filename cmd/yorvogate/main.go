@@ -249,10 +249,6 @@ func check(path string, docker bool, stdout io.Writer) error {
 			fmt.Fprintf(stdout, "  warning: %s\n", warn)
 		}
 
-		if old := registry.Store(l.Name).Unversioned(); len(old) > 0 {
-			fmt.Fprintf(stdout, "  warning: %s\n", unversioned(old))
-		}
-
 		for _, notice := range unlistedRegistries(l, registry.Store(l.Name), names) {
 			fmt.Fprintf(stdout, "  notice: %s\n", notice)
 		}
@@ -364,16 +360,6 @@ func unlistedRegistries(l config.Listener, store *scope.Store, names []string) [
 	return notices
 }
 
-// unversioned says which scope files have no version (the first few of them).
-func unversioned(names []string) string {
-	list := names
-	if len(list) > 5 {
-		list = append(slices.Clone(list[:5]), fmt.Sprintf("and %d more", len(names)-5))
-	}
-
-	return fmt.Sprintf("%d scope files have no version (%s): they're read as version %d, and a later YorvoGate refuses them without one (add \"version\": %d)", len(names), strings.Join(list, ", "), scope.FormatVersion, scope.FormatVersion)
-}
-
 // stateWarnings tells what isn't held across a restart.
 func stateWarnings(c *config.Config, registry *scope.Registry, scoped bool) []string {
 	var w []string
@@ -456,10 +442,6 @@ func report(c *config.Config, registry *scope.Registry, reported map[string]stri
 
 	for _, l := range c.Listeners {
 		if l.Mode == config.Scoped {
-			if old := registry.Store(l.Name).Unversioned(); len(old) > 0 {
-				now["unversioned/"+l.Name] = unversioned(old)
-			}
-
 			if names, _, err := registry.Store(l.Name).Scopes(); err == nil {
 				if w := tokenWarnings(l, registry.Store(l.Name), names); len(w) > 0 {
 					now["tokens/"+l.Name] = strings.Join(w, "; ")
@@ -479,8 +461,6 @@ func report(c *config.Config, registry *scope.Registry, reported map[string]stri
 
 		if key == "state" {
 			log.Error("state file", "reason", why)
-		} else if listener, ok := strings.CutPrefix(key, "unversioned/"); ok {
-			log.Warn("scope files", "listener", listener, "warning", why)
 		} else if listener, ok := strings.CutPrefix(key, "tokens/"); ok {
 			log.Warn("scope tokens", "listener", listener, "warning", why)
 		} else {

@@ -24,7 +24,7 @@ const blogToken = "blog-token-0123456789abcdef0123456789"
 func tokenScope(owner, tok string) string {
 	sum := sha256.Sum256([]byte(tok))
 
-	return `{"token_sha256": "` + hex.EncodeToString(sum[:]) + `", "owner": {"label": "com.docker.compose.project", "value": "` + owner + `"}, "prefixes": ["` + owner + `-", "` + owner + `_"]}`
+	return `{"version": 1, "token_sha256": "` + hex.EncodeToString(sum[:]) + `", "owner": {"label": "com.docker.compose.project", "value": "` + owner + `"}, "prefixes": ["` + owner + `-", "` + owner + `_"]}`
 }
 
 var asBlog = map[string]string{"X-YorvoGate-Scope": "blog", "X-YorvoGate-Token": blogToken}
@@ -153,7 +153,7 @@ func TestATokenListenerEndsAScopesStreamsWhenItsAllowanceGoes(t *testing.T) {
 		}},
 		{"its token expired", func(t *testing.T, scopes string) {
 			expires := time.Now().Add(time.Hour)
-			writeScope(t, scopes, "jane", `{"tokens": [{"sha256": "`+sha(token)+`", "expires": "`+expires.UTC().Format(time.RFC3339)+`"}], "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-", "jane_"]}`)
+			writeScope(t, scopes, "jane", `{"version": 1, "tokens": [{"sha256": "`+sha(token)+`", "expires": "`+expires.UTC().Format(time.RFC3339)+`"}], "owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-", "jane_"]}`)
 			revoke(t, gates[t.Name()])
 			clock = func() time.Time { return expires }
 		}},

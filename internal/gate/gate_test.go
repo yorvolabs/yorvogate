@@ -623,6 +623,7 @@ func (d *docker) count() int {
 }
 
 const scopeFile = `{
+	"version": 1,
 	"token_sha256": "%s",
 	"owner": {"label": "com.docker.compose.project", "value": "jane"},
 	"prefixes": ["jane-", "jane_"],
@@ -659,7 +660,7 @@ func gateAndDefaults(t testing.TB, d *docker, listener string, log *slog.Logger)
 	}
 
 	// A site nested in jane's names, as hosting has them: its names and images are its own, not jane's.
-	nested := `{"token_sha256": "` + strings.Repeat("0", 64) + `", "owner": {"label": "com.docker.compose.project", "value": "jane-blog"}, "prefixes": ["jane-blog-", "jane-blog_"], "images": ["quire-sites/jane/blog/"]}`
+	nested := `{"version": 1, "token_sha256": "` + strings.Repeat("0", 64) + `", "owner": {"label": "com.docker.compose.project", "value": "jane-blog"}, "prefixes": ["jane-blog-", "jane-blog_"], "images": ["quire-sites/jane/blog/"]}`
 	if err := os.WriteFile(filepath.Join(scopes, "jane-blog.json"), []byte(nested), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -759,6 +760,7 @@ listeners:
 
 // zuluScope is a scope of the fixture's that no request names, its every value marked "zulu".
 const zuluScope = `{
+	"version": 1,
 	"token_sha256": "` + "5151515151515151515151515151515151515151515151515151515151515151" + `",
 	"owner": {"label": "com.docker.compose.project", "value": "zulu-owner-7f3a"},
 	"prefixes": ["zulu-"],

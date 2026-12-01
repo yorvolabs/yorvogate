@@ -374,7 +374,7 @@ func TestARefusedReloadKeepsTheRunningConfiguration(t *testing.T) {
 	} {
 		// A scope file comes before the signal: the rescan after the refused reload opens its socket
 		name := "site" + string(rune('a'+i))
-		_ = os.WriteFile(filepath.Join(scopes, name+".json"), []byte(`{"owner": {"label": "com.docker.compose.project", "value": "`+name+`"}, "prefixes": ["`+name+`-"]}`), 0o600)
+		_ = os.WriteFile(filepath.Join(scopes, name+".json"), []byte(`{"version": 1, "owner": {"label": "com.docker.compose.project", "value": "`+name+`"}, "prefixes": ["`+name+`-"]}`), 0o600)
 
 		r.write(t, tc.content)
 		hup(t)
@@ -641,9 +641,9 @@ func TestAStopClosesEveryListenersStreams(t *testing.T) {
 	_ = os.Mkdir(scopes, 0o700)
 	_ = os.Mkdir(tokens, 0o700)
 
-	scope := `{"owner": {"label": "com.docker.compose.project", "value": "site"}, "prefixes": ["site-"]}`
+	scope := `{"version": 1, "owner": {"label": "com.docker.compose.project", "value": "site"}, "prefixes": ["site-"]}`
 	_ = os.WriteFile(filepath.Join(scopes, "site.json"), []byte(scope), 0o600)
-	_ = os.WriteFile(filepath.Join(tokens, "site.json"), []byte(strings.Replace(scope, "{", `{"token_sha256": "`+digest([]byte("the-token"))+`", `, 1)), 0o600)
+	_ = os.WriteFile(filepath.Join(tokens, "site.json"), []byte(strings.Replace(scope, "{", `{"version": 1, "token_sha256": "`+digest([]byte("the-token"))+`", `, 1)), 0o600)
 
 	tenants := filepath.Join(dir, "tenants.sock")
 	r := start(t, dir, "version: 1\nupstream: unix://"+docker+"\nshutdown_grace: 300ms\ndaemon: {without_lsm: true}\nlisteners:\n  - {name: sites, scope_sockets: "+sockets+", mode: scoped, scopes: "+scopes+"}\n  - {name: tenants, address: 'unix://"+tenants+"', mode: scoped, scopes: "+tokens+"}\n")

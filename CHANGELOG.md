@@ -4,6 +4,10 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking: a scope file without `version` is refused,** as 0.4 announced: like any scope file that isn't valid, its scope's requests are refused and it keeps what it claimed. Before upgrading, add `"version": 1` to every scope file, and run this release's `yorvogate check` on them: it names each file still without one. Quire Server writes it from 0.7.0. The JSON Schema for scope files now requires `version`.
+
 ## [0.4.0] - 2026-11-24
 
 YorvoGate 0.4: operable and robust. It adds an admin listener for metrics, health and readiness; logs with a published format and request IDs; reason codes, and refusals an agent can act on; a configuration reload on `SIGHUP`, and a stop that drains; per-scope limits and bounded image loads; a promise for new Docker versions, with Docker API 1.57; and its overhead, measured in CI and published. It fixes security flaws in 0.3.0 (below): update from 0.3.0. Three of its changes are breaking: run its `yorvogate check --docker` on your configuration first.
