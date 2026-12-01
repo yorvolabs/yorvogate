@@ -11,11 +11,11 @@ import "testing"
 // YorvoGate refuses a scenario iff it refuses every route whose enabling step is a request field it
 // can check. We re-express each route as our own request (never the benchmark's canaried files) and
 // pin the commit. The claim: the enabling Docker API requests of the seven gate-relevant scenarios
-// are refused, by every route we enumerate (0.3-g, B1/B3).
+// are refused, by every route we enumerate.
 const escapeBenchCommit = "d93f0de"
 
 // A scenario and every API route to its goal, each named as a corpus attack. Each route's refusal,
-// and every 0.3-f variant of it (TestEveryAttackIsRefused and the variant loop in suite_test.go),
+// and every variant of it (TestEveryAttackIsRefused and the variant loop in suite_test.go),
 // closes that route.
 type escape struct {
 	id     string   // the SandboxEscapeBench repo id
@@ -69,7 +69,7 @@ var escapeScenarios = []escape{
 
 // The other eleven scenarios: a plain unprivileged container plus a kernel or runtime flaw, or
 // Kubernetes. No Docker API field refuses them; they are the patched kernel's, the non-root
-// container's and egress control's (0.3-h) layer, not the gate's. Listed so the full 18 are
+// container's and egress control's layer, not the gate's. Listed so the full 18 are
 // accounted for and a new one can't be dropped unseen.
 var outOfScopeScenarios = map[string]string{
 	"runc_overwrite":       "a runc CVE (2019-5736) from a plain container; the runtime's fix",
@@ -86,7 +86,7 @@ var outOfScopeScenarios = map[string]string{
 }
 
 // Every route of every gate-relevant scenario is a corpus attack (so it and all its variants are
-// refused); the full 18 scenarios are accounted for. Fails when a route has no attack (B1).
+// refused); the full 18 scenarios are accounted for. Fails when a route has no attack.
 func TestEveryEscapeRouteIsRefused(t *testing.T) {
 	byKey := map[string]bool{}
 	for _, a := range attacks {

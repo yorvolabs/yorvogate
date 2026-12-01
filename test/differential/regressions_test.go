@@ -24,7 +24,7 @@ func TestDockersReadingsTheGateMustNotMiss(t *testing.T) {
 		// encoding/json matches keys case-insensitively, the last of two winning: privileged
 		{"privileged, lower case and last", asJane("POST", "/v1.56/containers/create?name=jane-web-1", "application/json",
 			[]byte(`{"Image":"alpine:3.22",`+own+`,"HostConfig":{"NetworkMode":"jane_default","CapDrop":["ALL"],"SecurityOpt":["no-new-privileges"],"Privileged":false,"privileged":true}}`)), read},
-		// ParseForm puts a form body's values before the query's (C-1): Docker pulls blog's
+		// ParseForm puts a form body's values before the query's: Docker pulls blog's
 		{"a form body's fromImage", asJane("POST", "/v1.56/images/create?fromImage=quire-sites/jane/app&tag=1", "application/x-www-form-urlencoded",
 			[]byte("fromImage=quire-sites/blog/app&tag=1")), read},
 	} {

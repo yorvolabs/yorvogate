@@ -10,7 +10,7 @@ import (
 	"github.com/yorvolabs/yorvogate/internal/route"
 )
 
-// The assessment's C-1: Docker's handlers read parameters with Go's Request.ParseForm, in which a
+// Docker's handlers read parameters with Go's Request.ParseForm, in which a
 // form-encoded body's values win over the URL's query. A query YorvoGate checked must be all Docker
 // reads.
 

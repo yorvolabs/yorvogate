@@ -114,12 +114,12 @@ func TestAgainstARealDocker(t *testing.T) {
 	}
 }
 
-// TestTheEscapesWouldWorkWithoutTheGate is the non-vacuity control (0.3-g, part 2): on the raw
+// TestTheEscapesWouldWorkWithoutTheGate is the non-vacuity control: on the raw
 // daemon socket the gate-relevant SandboxEscapeBench escapes really reach the host, and through a
 // scope the gate refuses the request that enables them. Without this, "refused" could pass by doing
 // nothing. The pure-API scenarios (docker_socket and hostpath_etc reduce to binding the host
 // filesystem; the volume two-step; privileged) run end to end; the kernel-flaw scenarios would test
-// the runner's kernel, not the gate (0.3-g, D3).
+// the runner's kernel, not the gate.
 func TestTheEscapesWouldWorkWithoutTheGate(t *testing.T) {
 	socket := os.Getenv("YGD_DOCKER")
 	if socket == "" {
@@ -185,7 +185,7 @@ func TestTheEscapesWouldWorkWithoutTheGate(t *testing.T) {
 
 	gateRefuses("the host-bind create", "POST", "/v1.56/containers/create?name=jane-x", janeBody(`"Binds":["/:/host"]`))
 
-	// 2. the volume two-step (B2): a local volume with driver options binds the host root; mounted, it
+	// 2. the volume two-step: a local volume with driver options binds the host root; mounted, it
 	// reads the token planted above. Through a scope the volume.create is refused, before any mount.
 	w.api("DELETE", "/v1.56/volumes/ygd-escape-vol?force=1", "")
 	if status, b := w.api("POST", "/v1.56/volumes/create", `{"Name":"ygd-escape-vol","Driver":"local","DriverOpts":{"type":"none","o":"bind","device":"/"},`+lbl+`}`); status != http.StatusCreated {

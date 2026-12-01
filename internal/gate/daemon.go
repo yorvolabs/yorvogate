@@ -181,7 +181,7 @@ func (d *Defaults) Read(ctx context.Context) *daemonState {
 	return state
 }
 
-// versions reads Docker's API versions, to tell whether they overlap the gate's (ARC-0004): none
+// versions reads Docker's API versions, to tell whether they overlap the gate's: none
 // when they can't be read.
 func (d *Defaults) versions(ctx context.Context) (apiMin, apiMax string) {
 	var v struct {

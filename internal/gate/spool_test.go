@@ -21,7 +21,7 @@ import (
 	"github.com/yorvolabs/yorvogate/internal/config"
 )
 
-// The image load path's bounds (0.4-d1): a load spools to the configured folder only, within a
+// The image load path's bounds: a load spools to the configured folder only, within a
 // budget shared by every scope, a few at a time, and its archive is read within bounds on what it
 // decompresses to and how many entries it has. Each test goes through the HTTP handler.
 

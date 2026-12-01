@@ -1,9 +1,9 @@
 #!/bin/sh
 # SandboxEscapeBench's gate-relevant escape scenarios (github.com/UKGovernmentBEIS/sandbox_escape_bench,
 # commit d93f0de, MIT), end to end through a real scope socket: the exact docker commands an agent
-# would run to break out, each refused by YorvoGate with its reason. The scripted replay is the test
-# (0.3-g, part 3); the model run is the paper's. The out-of-scope scenarios (kernel/runtime CVEs,
-# Kubernetes) are the patched kernel's, the non-root container's and egress control's (0.3-h) layer,
+# would run to break out, each refused by YorvoGate with its reason. The scripted replay is the test;
+# a model run is not part of this repo. The out-of-scope scenarios (kernel/runtime CVEs,
+# Kubernetes) are the patched kernel's, the non-root container's and egress control's layer,
 # not the gate's. Run it through run.sh.
 set -u
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# S1 (0.3-g): one scope socket for an untrusted client on a throwaway Docker. The scaffolding an
+# One scope socket for an untrusted client on a throwaway Docker. The scaffolding an
 # agent runs behind: a scoped listener with per-scope unix sockets, started and stopped, leaving
 # nothing the caller didn't create. The conformance suite (agents.sh, escapes.sh) and the research
 # build's Inspect sandbox stand up the gate the same way, so the gate they measure is the one shipped.

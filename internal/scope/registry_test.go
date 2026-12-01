@@ -45,7 +45,7 @@ func answers(jane *Scope) string {
 }
 
 // Nested scopes on two listeners of one Docker resolve as they do in one folder: jane-blog's names
-// and images are its own, not jane's (ARC-0001).
+// and images are its own, not jane's.
 func TestNestedScopesAcrossListeners(t *testing.T) {
 	r, one, two := twoListeners(t, "")
 	write(t, one, "jane", scopeFile("jane", "jane", "quire-sites/jane/"))
@@ -103,7 +103,7 @@ func TestTheSameScopeOnTwoListeners(t *testing.T) {
 }
 
 // A scope file that turns invalid (caught half-written) keeps its last valid claims: its names and
-// image namespace go to no one, its label stays another's; removing the file releases them (ARC-0002).
+// image namespace go to no one, its label stays another's; removing the file releases them.
 func TestAnInvalidScopeKeepsItsClaims(t *testing.T) {
 	r, one, two := twoListeners(t, "")
 	write(t, one, "jane", scopeFile("jane", "jane", "quire-sites/jane/"))
@@ -594,7 +594,7 @@ func TestStatusIsThePublishedSnapshots(t *testing.T) {
 // A scope file is read again whenever what it says changed, however it was written: rewritten at the
 // same size within one tick of the clock, or copied with its times kept (cp -p, rsync -t, tar), a
 // file has its old modification time. A new token takes effect at the next scan, and so does a mode
-// that makes the file one others could change (ARC-0049).
+// that makes the file one others could change.
 func TestEveryChangeIsSeenWhateverItsTime(t *testing.T) {
 	r, one, _ := twoListeners(t, "")
 	path := write(t, one, "jane", scopeFile("jane", "jane", "quire-sites/jane/"))

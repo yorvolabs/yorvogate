@@ -219,7 +219,7 @@ func mapKey(t reflect.Type) reflect.Value {
 }
 
 // Every refused field, at any depth of every body, is refused when a body sets it: the decision is
-// applied by its rule, not only recorded (0.3-e, E1). And every classification a body's fields hold
+// applied by its rule, not only recorded. And every classification a body's fields hold
 // is applied where they're given, which a field refused nowhere yet (Ulimit's) would otherwise never
 // show.
 func TestEveryRefusedFieldIsRefused(t *testing.T) {

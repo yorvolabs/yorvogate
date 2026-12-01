@@ -115,7 +115,7 @@ func TestWhatIsntDecidedOnIsSaid(t *testing.T) {
 	}
 }
 
-// apidiff reads bodies from swagger, the gate from moby's Go types (one walker each, C4): at the
+// apidiff reads bodies from swagger, the gate from moby's Go types (one walker each): at the
 // version the gate is built on, they name the same fields, but for those listed with why.
 func TestTheToolReadsBodiesAsTheGateDoes(t *testing.T) {
 	_, newer := versions(t)
