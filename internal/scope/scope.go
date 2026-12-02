@@ -72,11 +72,14 @@ type Scope struct {
 	// requests are refused, its streams end and its socket closes. Its file stays valid, and its
 	// claims held, until the file is removed.
 	ExpiresAt string `json:"expires,omitempty"`
-	// OnExpiry is what happens at expiry: "refuse" (the default, and the only one now): its requests
-	// are refused, and its objects stay for the orchestrator to remove.
+	// OnExpiry is what happens at expiry: "refuse" (the default): its requests are refused, and its
+	// objects stay for the orchestrator to remove; or "remove", where its listener allows it
+	// (expiry_removal): YorvoGate removes its containers, networks and volumes too.
 	OnExpiry string `json:"on_expiry,omitempty"`
 
 	expires time.Time // parsed; zero: never
+	// Its removal has started: expired, whatever its file says now, until its file is removed
+	removing bool
 
 	subnets []netip.Prefix
 	// Every scope's claims, on every listener, as the registry resolved them with it: the names,
@@ -213,7 +216,12 @@ func (s *Scope) Expires() time.Time {
 
 // Expired tells whether the scope has ended at a time: at its expiry, and after.
 func (s *Scope) Expired(now time.Time) bool {
-	return !s.expires.IsZero() && !now.Before(s.expires)
+	return s.removing || !s.expires.IsZero() && !now.Before(s.expires)
+}
+
+// Removes tells whether its containers, networks and volumes are removed at its expiry.
+func (s *Scope) Removes() bool {
+	return s.OnExpiry == "remove"
 }
 
 // PeerAllowed tells whether a connection's peer user may be the scope: any when it lists none.
@@ -649,8 +657,10 @@ func (s *Scope) check(f Folder) error {
 	switch {
 	case s.OnExpiry != "" && s.ExpiresAt == "":
 		return errors.New("on_expiry: only a scope that expires has it (add expires)")
-	case s.OnExpiry != "" && s.OnExpiry != "refuse":
-		return fmt.Errorf("on_expiry: %q isn't one (only refuse, or leave it out)", s.OnExpiry)
+	case s.OnExpiry == "remove" && !f.ExpiryRemoval:
+		return fmt.Errorf("on_expiry: remove needs the listener's expiry_removal (listener %s, or another serving its folder, doesn't allow it)", f.Listener)
+	case s.OnExpiry != "" && s.OnExpiry != "refuse" && s.OnExpiry != "remove":
+		return fmt.Errorf("on_expiry: %q isn't one (refuse or remove, or leave it out)", s.OnExpiry)
 	}
 
 	if err := s.checkPeers(f); err != nil {

@@ -112,6 +112,7 @@ type statusAnswer struct {
 		At       string
 		OnExpiry string `json:"on_expiry"`
 		Phase    string
+		Left     *int
 	}
 }
 

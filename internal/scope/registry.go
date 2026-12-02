@@ -33,6 +33,8 @@ type Folder struct {
 	PeerUIDs bool
 	// RequirePeerUIDs: a listener serving the folder requires every scope to list them.
 	RequirePeerUIDs bool
+	// ExpiryRemoval: every listener serving the folder allows on_expiry: remove.
+	ExpiryRemoval bool
 }
 
 // Registry holds the scopes of every scoped listener in front of one Docker, as one immutable
@@ -60,6 +62,9 @@ type Registry struct {
 	// Each scope's last accepted claims, by name; read from the state file once
 	held     map[string]claims
 	heldRead bool
+	// The scopes whose removal has started, by name, and when: read from the state file once, kept
+	// there, gone with the scope's last file
+	removing map[string]time.Time
 	stateErr error
 	writeErr error
 	missing  []string
@@ -164,7 +169,7 @@ func (r *Registry) Reload() error {
 	defer r.mu.Unlock()
 
 	if !r.heldRead {
-		r.held, r.stateErr = readState(r.state)
+		r.held, r.removing, r.stateErr = readState(r.state)
 		r.heldRead = true
 	}
 
@@ -190,23 +195,95 @@ func (r *Registry) Reload() error {
 		return nil
 	}
 
+	// A removal's record goes with the scope's last file (while a folder is missing, which scopes it
+	// had is unknown: every record stays)
+	removed := false
+
+	if len(r.missing) == 0 {
+		for name := range r.removing {
+			if !slices.ContainsFunc(r.loaded, func(files map[string]entry) bool { _, ok := files[name]; return ok }) {
+				delete(r.removing, name)
+
+				removed = true
+			}
+		}
+	}
+
 	// While a folder is missing, which scopes it had is unknown: every claim held stays reserved.
-	snap, held := resolve(r.folders, r.loaded, r.held, len(r.missing) > 0)
+	snap, held := resolve(r.folders, r.loaded, r.held, len(r.missing) > 0, r.removing)
 	r.generation++
 	snap.generation = r.generation
 	r.snapshot.Store(snap)
 	r.dirty = false
 
-	if !equalHeld(held, r.held) {
+	if !equalHeld(held, r.held) || removed {
 		r.held = held
 
 		if r.state != "" && !r.readOnly {
 			// The snapshot is in use either way; StateProblem tells the error until a write works.
-			r.writeErr = writeState(r.state, held)
+			r.writeErr = writeState(r.state, held, r.removing)
 		}
 	}
 
 	return nil
+}
+
+// StartRemoval records that a scope's removal has started, in the state file, before anything is
+// removed: from then on the scope stays expired until its last file is removed, across reloads and
+// restarts. A removal whose record can't be written isn't started (an error).
+func (r *Registry) StartRemoval(name string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if _, ok := r.removing[name]; ok {
+		return nil
+	}
+
+	if r.state == "" || r.readOnly {
+		return errors.New("no state file to keep the removal's start in")
+	}
+
+	if r.removing == nil {
+		r.removing = map[string]time.Time{}
+	}
+
+	r.removing[name] = time.Now().UTC().Truncate(time.Second)
+
+	if err := writeState(r.state, r.held, r.removing); err != nil {
+		delete(r.removing, name)
+
+		return err
+	}
+
+	// The next reload pins the scope expired
+	r.dirty = true
+
+	return nil
+}
+
+// Removing tells whether a scope's removal has started.
+func (r *Registry) Removing(name string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	_, ok := r.removing[name]
+
+	return ok
+}
+
+// SetExpiryRemoval changes which listeners allow on_expiry: remove (a reload): their folders' files
+// are checked again at the next read.
+func (r *Registry) SetExpiryRemoval(allowed map[string]bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	for i, f := range r.folders {
+		if f.ExpiryRemoval != allowed[f.Listener] {
+			r.folders[i].ExpiryRemoval = allowed[f.Listener]
+			r.loaded[i] = map[string]entry{}
+			r.dirty = true
+		}
+	}
 }
 
 // StateProblem tells why the state file couldn't be read or written, if it couldn't: held claims
@@ -409,7 +486,7 @@ func (c claims) union(s *Scope) claims {
 // none held it (two new scopes, or a restart without a state file), all of them are refused. A
 // refused scope's held claims stay reserved. Nothing depends on files' times, so the same files and
 // the same held claims always resolve the same way.
-func resolve(folders []Folder, loaded []map[string]entry, held map[string]claims, keepHeld bool) (*snapshot, map[string]claims) {
+func resolve(folders []Folder, loaded []map[string]entry, held map[string]claims, keepHeld bool, removing map[string]time.Time) (*snapshot, map[string]claims) {
 	present := map[string]bool{}
 	valid := map[string]claims{}
 
@@ -565,6 +642,7 @@ func resolve(folders []Folder, loaded []map[string]entry, held map[string]claims
 			default:
 				s := *e.scope
 				s.index = idx
+				_, s.removing = removing[name]
 				view.views[name] = &s
 			}
 		}
@@ -752,9 +830,11 @@ type Status struct {
 	// (refused, but its last valid claims are held for it) or "unknown" (no file)
 	State  string
 	Reason string
-	// When it's loaded: when it expires (zero: never), and what happens then
+	// When it's loaded: when it expires (zero: never), what happens then, and whether its removal
+	// has started
 	Expires  time.Time
 	OnExpiry string
+	Removing bool
 }
 
 // Status tells a scope's state on a listener, from the last published snapshot, and gives a channel
@@ -790,7 +870,7 @@ func (r *Registry) Status(listener, name string) (status Status, next <-chan str
 	case view.views[name] != nil:
 		s := view.views[name]
 		status.State, status.FileSHA256 = "loaded", digest
-		status.Expires, status.OnExpiry = s.Expires(), cmp.Or(s.OnExpiry, "refuse")
+		status.Expires, status.OnExpiry, status.Removing = s.Expires(), cmp.Or(s.OnExpiry, "refuse"), s.removing
 	case slices.Contains(snap.reserved, name):
 		status.State, status.FileSHA256, status.Reason = "reserved", digest, view.errors[name].Error()
 	default:

@@ -84,3 +84,53 @@ func TestAScopesSocketClosesAtItsExpiry(t *testing.T) {
 		t.Errorf("logged %d times", n)
 	}
 }
+
+// On a listener that allows it, an expired scope that asks for it has its objects removed by the
+// running gate, at its start and at an expiry while it serves; a reload turning expiry_removal off refuses such a file, and its socket closes.
+func TestServeRemovesAtExpiryWhereAllowed(t *testing.T) {
+	noScans(t)
+	dir := t.TempDir()
+	docker := fakeDocker(t, dir)
+	scopes, sockets := filepath.Join(dir, "scopes"), filepath.Join(dir, "s")
+	_ = os.Mkdir(scopes, 0o700)
+	_ = os.Mkdir(sockets, 0o700)
+
+	soon := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	past := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	// Expires while it serves, with no scan due for an hour
+	shortly := time.Now().Truncate(time.Second).Add(2 * time.Second).UTC().Format(time.RFC3339)
+	_ = os.WriteFile(filepath.Join(scopes, "brief.json"), []byte(`{"version": 1, "expires": "`+shortly+`", "on_expiry": "remove", "owner": {"label": "org.example.agent", "value": "brief"}, "prefixes": ["brief-"]}`), 0o600)
+	_ = os.WriteFile(filepath.Join(scopes, "agent.json"), []byte(`{"version": 1, "expires": "`+past+`", "on_expiry": "remove", "owner": {"label": "org.example.agent", "value": "agent"}, "prefixes": ["agent-"]}`), 0o600)
+	_ = os.WriteFile(filepath.Join(scopes, "later.json"), []byte(`{"version": 1, "expires": "`+soon+`", "on_expiry": "remove", "owner": {"label": "org.example.agent", "value": "later"}, "prefixes": ["later-"]}`), 0o600)
+
+	config := func(allowed string) string {
+		return "version: 1\nupstream: unix://" + docker + "\nstate_file: " + filepath.Join(dir, "state.json") + "\nlisteners:\n  - {name: agents, scope_sockets: " + sockets + ", mode: scoped, scopes: " + scopes + ", expiry_removal: " + allowed + "}\n"
+	}
+
+	r := start(t, dir, config("true"))
+
+	removed := r.log.wait(t, 1, func(m map[string]any) bool { return m["msg"] == "scope removed" && m["scope"] == "agent" })
+	if removed["containers"] != 0.0 {
+		t.Errorf("logged: %v", removed)
+	}
+
+	r.log.wait(t, 1, func(m map[string]any) bool { return m["msg"] == "scope removed" && m["scope"] == "brief" })
+
+	later := filepath.Join(sockets, "later.sock")
+	if code, body := status(t, over(later), "/_ping"); code != http.StatusOK {
+		t.Fatalf("later: %d %s", code, body)
+	}
+
+	r.write(t, config("false"))
+	hup(t)
+
+	r.log.wait(t, 1, msg("configuration reloaded"))
+
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(later); errors.Is(err, os.ErrNotExist) {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatal("later's socket is still open with expiry_removal off")
+		}
+	}
+}

@@ -898,7 +898,7 @@ func TestAScopeExpires(t *testing.T) {
 	}
 }
 
-// on_expiry is refuse, and only on a scope that expires.
+// on_expiry is refuse or remove (where the listener allows it), and only on a scope that expires.
 func TestOnExpiry(t *testing.T) {
 	dir := t.TempDir()
 	store := testStore(t, dir, false)
@@ -910,7 +910,7 @@ func TestOnExpiry(t *testing.T) {
 		{`"expires": "2026-12-03T14:00:00Z", "on_expiry": "refuse"`, ""},
 		{`"expires": "2026-12-03T14:00:00+01:00"`, ""},
 		{`"on_expiry": "refuse"`, "on_expiry: only a scope that expires"},
-		{`"expires": "2026-12-03T14:00:00Z", "on_expiry": "remove"`, `on_expiry: "remove" isn't one`},
+		{`"expires": "2026-12-03T14:00:00Z", "on_expiry": "remove"`, `on_expiry: remove needs the listener's expiry_removal`},
 		{`"expires": "2026-12-03T14:00:00Z", "on_expiry": "Refuse"`, `on_expiry: "Refuse" isn't one`},
 	} {
 		write(t, dir, "agent", base+", "+c.fields+"}")

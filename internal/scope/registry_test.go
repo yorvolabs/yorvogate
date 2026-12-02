@@ -217,7 +217,7 @@ func TestTheStateFileNeverGrants(t *testing.T) {
 	write(t, dir, "jane", scopeFile("jane", "jane", "quire-sites/jane/"))
 	write(t, dir, "x", "{")
 
-	edited := `{"version": 1, "scopes": {
+	edited := `{"version": 2, "scopes": {
 		"jane": {"owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-", "other-"], "images": ["quire-sites/"]},
 		"x": {"owner": {"label": "com.docker.compose.project", "value": "x"}, "prefixes": ["jane-x-"], "images": ["quire-sites/jane/x/"]}
 	}}`
@@ -447,7 +447,7 @@ func TestAStateRecordNotValid(t *testing.T) {
 	write(t, dir, "x", "{")
 	write(t, dir, "y", "{")
 
-	if err := os.WriteFile(state, []byte(`{"version": 1, "scopes": {
+	if err := os.WriteFile(state, []byte(`{"version": 2, "scopes": {
 		"x": {"owner": {"label": "com.docker.compose.project", "value": "x"}, "prefixes": ["jane-x-"]},
 		"y": {"owner": {"label": "com.docker.compose.project", "value": "y"}, "prefixes": ["jane-y"]}
 	}}`), 0o600); err != nil {
@@ -465,7 +465,7 @@ func TestAStateRecordNotValid(t *testing.T) {
 		t.Error("x kept, y dropped")
 	}
 
-	for _, version := range []string{`{"version": 2, "scopes": {}}`, `{"scopes": {}}`, `[]`} {
+	for _, version := range []string{`{"version": 3, "scopes": {}}`, `{"version": 1, "scopes": {}}`, `{"scopes": {}}`, `[]`} {
 		_ = os.WriteFile(state, []byte(version), 0o600)
 
 		if bad := NewRegistry([]Folder{{Listener: "sites", Dir: dir}}, state).ReadOnly(); bad.Reload() != nil || bad.StateProblem() == nil {
@@ -912,7 +912,7 @@ func TestAStateRecordsAliases(t *testing.T) {
 		"edge/Jane.quire.internal": false, "edge/0123456789ab": false, "jane.quire.internal": false, "e/dge/jane.quire.internal": false,
 		"edge/" + strings.Repeat("a.", 126) + "aa": false,
 	} {
-		if err := os.WriteFile(state, []byte(`{"version": 1, "scopes": {`+record(alias)+`}}`), 0o600); err != nil {
+		if err := os.WriteFile(state, []byte(`{"version": 2, "scopes": {`+record(alias)+`}}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 
@@ -934,13 +934,13 @@ func TestAStateRecordsAliases(t *testing.T) {
 func TestAStateRecordsClaimsAreASet(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "state.json")
 
-	if err := os.WriteFile(state, []byte(`{"version": 1, "scopes": {"jane": {"owner": {"label": "com.docker.compose.project", "value": "jane"},
+	if err := os.WriteFile(state, []byte(`{"version": 2, "scopes": {"jane": {"owner": {"label": "com.docker.compose.project", "value": "jane"},
 		"prefixes": ["jane-", "jane_", "jane-"], "images": ["quire-sites/jane/", "quire-sites/jane/"], "builders": ["bk-jane", "bk-jane"],
 		"aliases": ["edge/jane.quire.internal", "edge/jane.quire.internal"]}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
-	held, err := readState(state)
+	held, _, err := readState(state)
 	if err != nil {
 		t.Fatal(err)
 	}

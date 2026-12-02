@@ -48,6 +48,9 @@ type process struct {
 	// Asks for a person's approval (only with an admin listener on a unix socket, where they're
 	// answered)
 	approvals *gate.Approvals
+	// Removals of expired scopes' objects, ended (and waited for) when serving stops
+	removals    *gate.Removals
+	endRemovals context.CancelFunc
 	// What report last logged, so each thing is logged once
 	reported map[string]string
 
@@ -141,6 +144,10 @@ func serve(ctx context.Context, path string, log *slog.Logger) error {
 	gate.Version = version
 	p.metrics = gate.NewMetrics(c.Admin != nil && c.Admin.ScopeLabels)
 
+	removing, endRemovals := context.WithCancel(context.Background())
+	p.removals, p.endRemovals = gate.NewRemovals(removing), endRemovals
+	defer p.stopRemovals()
+
 	if c.Admin != nil && strings.HasPrefix(c.Admin.Address, "unix:///") {
 		p.approvals = gate.NewApprovals()
 		p.approvals.LogApprovals(log, p.metrics)
@@ -177,7 +184,9 @@ func serve(ctx context.Context, path string, log *slog.Logger) error {
 		log.Info("listening", "listener", "admin", "address", c.Admin.Address)
 	}
 
-	// Every listener is up, its scopes' sockets open: what the scope-status read answers from
+	// Every listener is up, its scopes' sockets open: what the scope-status read answers from. A
+	// removal left unfinished, or due while YorvoGate was stopped, starts now.
+	p.startRemovals()
 	registry.Publish()
 
 	ticker := time.NewTicker(scanInterval)
@@ -251,6 +260,7 @@ func (p *process) openOn(l config.Listener, raw net.Listener) error {
 	g := gate.New(c, l, p.upstream, p.registry, p.defaults, p.spool, p.log)
 	g.UseMetrics(p.metrics)
 	g.UseApprovals(p.approvals)
+	g.UseRemovals(p.removals)
 	g.Follow(p.live)
 
 	if l.SocketBound() {
@@ -426,6 +436,7 @@ func (p *process) reload() {
 
 	p.live.Swap(next, sha)
 	p.defaults.Reconfigure(next)
+	p.registry.SetExpiryRemoval(gate.ExpiryRemovals(next))
 
 	for _, name := range closing {
 		p.end(name, "reload")
@@ -473,6 +484,7 @@ func (p *process) undo(running *gate.Runtime, saved gate.TLSState, opened, close
 	p.certificates.Restore(saved)
 	p.live.Swap(running.Config, running.SHA256)
 	p.defaults.Reconfigure(running.Config)
+	p.registry.SetExpiryRemoval(gate.ExpiryRemovals(running.Config))
 
 	var lost []string
 
@@ -553,6 +565,7 @@ func (p *process) scan() {
 		}
 	}
 
+	p.startRemovals()
 	p.registry.Publish()
 }
 
@@ -606,6 +619,25 @@ func (p *process) drain() {
 	}
 
 	p.log.Info("stopped")
+}
+
+// startRemovals starts the removals due: expired scopes that ask for it have their objects removed,
+// once their requests have ended.
+func (p *process) startRemovals() {
+	for _, name := range slices.Sorted(maps.Keys(p.served)) {
+		p.served[name].gate.StartRemovals()
+	}
+
+	for _, s := range p.bound {
+		s.StartRemovals()
+	}
+}
+
+// stopRemovals ends the removals under way, and waits for them: one not finished runs again from
+// the start at the next start.
+func (p *process) stopRemovals() {
+	p.endRemovals()
+	p.removals.Wait()
 }
 
 // close stops everything at once (serve failed).

@@ -1,0 +1,149 @@
+package scope
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// agentFile is scope agent's file, expiring at a time, asking for removal.
+func agentFile(expires time.Time, onExpiry string) string {
+	return `{"version": 1, "token_sha256": "` + digest(tok("a")) + `", "expires": "` + expires.UTC().Format(time.RFC3339) + `", "on_expiry": "` + onExpiry + `", "owner": {"label": "org.example.agent", "value": "agent"}, "prefixes": ["agent-"]}`
+}
+
+// on_expiry: remove only where the listener allows it (expiry_removal).
+func TestRemovalIsTheListenersToAllow(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "agent", agentFile(time.Now().Add(time.Hour), "remove"))
+
+	off := reloading{t, NewRegistry([]Folder{{Listener: "agents", Dir: dir}}, "").Store("agents")}
+	if _, err := off.Get("agent"); err == nil || !strings.Contains(err.Error(), "on_expiry: remove needs the listener's expiry_removal (listener agents,") {
+		t.Errorf("not allowed: %v", err)
+	}
+
+	on := reloading{t, NewRegistry([]Folder{{Listener: "agents", Dir: dir, ExpiryRemoval: true}}, "").Store("agents")}
+
+	s, err := on.Get("agent")
+	if err != nil || !s.Removes() {
+		t.Errorf("allowed: %v", err)
+	}
+
+	write(t, dir, "agent", agentFile(time.Now().Add(time.Hour), "refuse"))
+	if s, err := on.Get("agent"); err != nil || s.Removes() {
+		t.Errorf("refuse: %v", err)
+	}
+}
+
+// Turning expiry_removal off refuses the files that ask for removal at the next read; on, they load.
+func TestExpiryRemovalChangesOnReload(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "agent", agentFile(time.Now().Add(time.Hour), "remove"))
+	r := NewRegistry([]Folder{{Listener: "agents", Dir: dir, ExpiryRemoval: true}}, "")
+	store := reloading{t, r.Store("agents")}
+
+	if _, err := store.Get("agent"); err != nil {
+		t.Fatal(err)
+	}
+
+	r.SetExpiryRemoval(map[string]bool{"agents": false})
+	if _, err := store.Get("agent"); err == nil {
+		t.Error("still loaded with expiry_removal off")
+	}
+
+	r.SetExpiryRemoval(map[string]bool{"agents": true})
+	if _, err := store.Get("agent"); err != nil {
+		t.Errorf("on again: %v", err)
+	}
+}
+
+// Once its removal has started, a scope stays expired whatever its file says next, across reloads
+// and restarts (the state file keeps it), until its file is removed.
+func TestARemovalStartedKeepsTheScopeExpired(t *testing.T) {
+	dir, stateDir := t.TempDir(), t.TempDir()
+	state := filepath.Join(stateDir, "state.json")
+	folders := []Folder{{Listener: "agents", Dir: dir, ExpiryRemoval: true}}
+	expires := time.Now().Add(-time.Minute).Truncate(time.Second)
+	write(t, dir, "agent", agentFile(expires, "remove"))
+
+	r := NewRegistry(folders, state)
+	reload(t, r)
+
+	if err := r.StartRemoval("agent"); err != nil {
+		t.Fatal(err)
+	}
+
+	if !r.Removing("agent") || r.Removing("other") {
+		t.Error("Removing")
+	}
+
+	var written struct {
+		Version  int
+		Removing map[string]string
+	}
+
+	content, _ := os.ReadFile(state)
+	if err := json.Unmarshal(content, &written); err != nil || written.Version != 2 || written.Removing["agent"] == "" {
+		t.Errorf("the state file: %s %v", content, err)
+	}
+
+	// A later expires: still expired, now and after a restart
+	write(t, dir, "agent", agentFile(time.Now().Add(time.Hour), "remove"))
+
+	for _, r := range []*Registry{r, NewRegistry(folders, state)} {
+		reload(t, r)
+
+		s, err := r.Store("agents").Get("agent")
+		if err != nil || !s.Expired(time.Now()) || !r.Removing("agent") {
+			t.Errorf("a later expires: %v", err)
+		}
+	}
+
+	// Its file removed: the record goes with its claims, and a new file of that name starts afresh
+	_ = os.Remove(filepath.Join(dir, "agent.json"))
+	reload(t, r)
+
+	if r.Removing("agent") {
+		t.Error("still removing without a file")
+	}
+
+	content, _ = os.ReadFile(state)
+	if strings.Contains(string(content), `"agent"`) {
+		t.Errorf("the state file keeps it: %s", content)
+	}
+
+	write(t, dir, "agent", agentFile(time.Now().Add(time.Hour), "remove"))
+	reload(t, r)
+
+	if s, err := r.Store("agents").Get("agent"); err != nil || s.Expired(time.Now()) {
+		t.Errorf("a new file: %v", err)
+	}
+}
+
+// A removal isn't started when its record can't be kept: a restart would bring the scope back.
+func TestARemovalStartsOnlyOnceRecorded(t *testing.T) {
+	dir, stateDir := t.TempDir(), t.TempDir()
+	write(t, dir, "agent", agentFile(time.Now().Add(-time.Minute), "remove"))
+	r := NewRegistry([]Folder{{Listener: "agents", Dir: dir, ExpiryRemoval: true}}, filepath.Join(stateDir, "gone", "state.json"))
+	reload(t, r)
+
+	if err := r.StartRemoval("agent"); err == nil || r.Removing("agent") {
+		t.Errorf("started without its record: %v", err)
+	}
+}
+
+// A state file of version 1 (before removals were kept) isn't trusted: nothing it holds is kept.
+func TestAVersion1StateFileIsntTrusted(t *testing.T) {
+	dir, stateDir := t.TempDir(), t.TempDir()
+	state := filepath.Join(stateDir, "state.json")
+	_ = os.WriteFile(state, []byte(`{"version": 1, "scopes": {"jane": {"owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"]}}}`), 0o600)
+
+	r := NewRegistry([]Folder{{Listener: "sites", Dir: dir}}, state)
+	reload(t, r)
+
+	if err := r.StateProblem(); err == nil || !strings.Contains(err.Error(), "version 1 isn't one this build reads (2)") {
+		t.Errorf("%v", err)
+	}
+}

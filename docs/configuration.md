@@ -61,6 +61,7 @@ listeners:                              # at least one
     scopes: /etc/yorvogate/sites
     builder_apparmor_profiles: [yorvogate-buildkit-rootless]  # profiles a builder may run under
     # allow_privileged_builders: true   # any builder, privileged included: the scope is root on the host
+    # expiry_removal: true              # scopes may ask for their objects removed at expiry (needs state_file)
 
   - name: remote                        # scopes on another host: each client's certificate is its scope
     address: tcp://0.0.0.0:2376         # off loopback: mTLS required (below)
@@ -271,7 +272,7 @@ One case is left to the orchestrator: if tenant `jane` has a Compose service nam
 - `certificates` (optional, on an mTLS listener): its client certificates' public keys, each `{"sha256": "<the SHA-256 of the SubjectPublicKeyInfo>"}`, at most 8. When listed, only those certificates are the scope. See [TLS and client certificates](#tls-and-client-certificates).
 - `egress` (optional): `none` keeps its containers and builders on internal networks only. See [egress](#egress). The listener's `containers.egress: none` does the same for every scope.
 - `expires` (optional): when the scope ends, in RFC 3339 with its zone (`2026-12-03T14:00:00Z`). See [expiring a scope](#expiring-a-scope).
-- `on_expiry` (optional, only with `expires`): what happens then. `refuse`, the default, is the only value.
+- `on_expiry` (optional, only with `expires`): what happens then. `refuse` (the default), or `remove` where the listener allows it. See [removal at expiry](#removal-at-expiry).
 - `subnets` (optional): where its networks' addresses must be, in CIDR form: each network it creates names its subnet, inside one of these (otherwise Docker picks from its own pools).
 - `builders` (optional): its BuildKit builders, by exact name (no wildcard), each one scope's only, and outside every scope's prefixes (`buildkit-jane`, not `jane-buildkit`): a name a prefix covers is a container's of that scope, and the file is refused. See [builders](#builders). 0.1's `containers` key is refused: a container a scope "used" was fully its own, privileged or not.
 
@@ -301,6 +302,8 @@ The way out, when there's one, is a proxy the orchestrator runs: on a shared int
 
 - It only keeps names from other scopes. It's read only to refuse a scope a name, label or image another scope held, never to let a scope do anything its own file doesn't allow: an edited state file can deny a scope names, never give one any.
 - A record goes when its scope file does. While a scopes folder doesn't exist at the start, every record is kept.
+- It also records each scope whose [removal at expiry](#removal-at-expiry) has started, so the scope stays expired across restarts. The record goes when the scope's file does.
+- Its format is version 2. A version 1 file (YorvoGate 0.4 and earlier) isn't trusted and holds nothing: only the claims of scope files that aren't valid at the upgrade are lost, so run `yorvogate check` first and fix what it refuses.
 - A state file that's missing, or that YorvoGate can't trust (others can write it, or it isn't valid), holds nothing. `yorvogate check` and the logs say so, and `check` warns when there's no `state_file` at all.
 
 ## The image spool
@@ -558,6 +561,18 @@ A file whose `expires` has already passed is valid, and its scope is expired fro
 
 YorvoGate 0.4 and earlier refuse a scope file with `expires` or `on_expiry`, as they refuse any field they don't know.
 
+### Removal at expiry
+
+With `"on_expiry": "remove"`, YorvoGate also removes the scope's containers, networks and volumes at its expiry. A scope file may ask for it only on a listener with `expiry_removal: true`, and only where every listener serving its folder has it; elsewhere the file is refused, saying why. That keeps a wrong `expires` in a long-lived scope's file from removing anything on a listener that never meant to. `expiry_removal` needs a [`state_file`](#the-state-file), and a reload may turn it on or off.
+
+- **When:** once the scope's requests in flight have ended, or 30 seconds after the expiry, whichever comes first. A create Docker had already accepted then has its object to find.
+- **What:** its containers (stopped as `docker stop` does, then removed with their anonymous volumes), then its networks, then its volumes. Each is listed by the scope's owner label and removed only if it also has no other scope's owner label, its name is the scope's (under its prefixes, or Compose's name for a recreated container), and it isn't one of the scope's builders. That's never more than the scope could have removed with its own requests, and less where ownership is unclear: an object created through a trusted listener with the scope's label and another name stays, and so does one two scopes' labels mark.
+- **What stays:** images, builders and build cache. A network or volume another scope's container still uses is never forced: it's tried again, after 1, 2, 4 seconds and so on, then every minute, until it's free.
+- **Once started, it's kept:** the state file records that the removal started before anything is removed. From then on the scope stays expired whatever its file says next, across reloads and restarts, until its file is removed. A start runs every unfinished removal again.
+- **Turned off** (`expiry_removal: false` by a reload), a removal stops at the next object, and the files that ask for removal are refused.
+- **Logged:** each object removed is a `removed` line with `scope`, `kind`, `id`, `name` and `by: "expiry"`, and each that couldn't be is `not removed`, with `error`. A pass that left something is `scope removal`, with `left` and `retry_in`. The end is `scope removed`, with how many `containers`, `networks` and `volumes`. `yorvogate_expiry_removals_total` counts them.
+- **Waiting for it:** the [scope status](#scope-status) gives the removal's `phase`. Ask with `phase=removed` to wait until nothing of the scope is left, then remove its file.
+
 ### Peer users
 
 On a listener with a unix `address`, the kernel knows which user connected (`SO_PEERCRED`). A scope file's `peer_uids: [1000, …]` makes its token the scope only over a connection from one of those users. A request from another, its token proved, is refused naming its user. YorvoGate reads it once per connection, when the connection is made. A listener's `require_peer_uids: true` makes every scope on it list them, and a scope file without them is refused.
@@ -586,7 +601,8 @@ GET /_yorvogate/v1/scopes/<name>?listener=<scoped listener>&absent
 - A wait that ends without what it waited for answers **408** with `"matched": false` and the state as it is: treat it as a failure, never as the state you waited for. A match answers 200 with `"matched": true`.
 - `generation` counts the snapshots of the scope files since the start: it's for information, not proof that a write is in one.
 - The answer is open for additions: a release may add optional fields within version 1 (0.4 added `taken`, 0.5 `expiry`), so ignore the fields you don't know. Validate with the schema of the release you run.
-- `expiry` (only when it's `loaded`, and only for a scope whose file has `expires`): `{"at": "<UTC>", "on_expiry": "refuse", "phase": "active"}`. `phase` is `active` before the expiry and `expired` from it on (an open list). An expired scope stays `loaded`, since it keeps its claims. See [expiring a scope](#expiring-a-scope).
+- `expiry` (only when it's `loaded`, and only for a scope whose file has `expires`): `{"at": "<UTC>", "on_expiry": "refuse", "phase": "active"}`. `phase` is `active` before the expiry and `expired` from it on. With `remove`, it's then `removing`, `retrying` (something was left, and `left` says how many) and `removed`, or `stopped` if its listener no longer allows removal. `phase` is an open list. An expired scope stays `loaded`, since it keeps its claims. See [expiring a scope](#expiring-a-scope).
+- With `phase=<phase>`, the request waits (10 seconds at most) until the scope's `expiry.phase` is that one, as it does for `sha256`. Both may be given: then the file must be that one, too.
 - `taken` (only when it's `loaded`, and only when there are any): the containers, networks and volumes under the scope's prefixes that carry another owner's label, each with its `kind`, `name` and `owner` (`scope <name>`, or `<label>=<value>` of an owner no scope has now). Another scope made them before this one's file was valid: a shorter prefix's scope while this one didn't exist yet (jane creating `jane-shop-web-1` before site `jane-shop`), or a scope since removed. The scope can't create those names: its create is refused as taken (409), without saying whose. **Treat `taken` as a conflict to stop on, not a state to wait out**: it doesn't clear by itself. Decide what to do with the other owner's objects (through a trusted listener), or give the scope other names. If the names can't be listed, the answer is 502, never one without them. `check --docker` warns of them too.
 
 ## Reloading the configuration
@@ -601,7 +617,7 @@ GET /_yorvogate/v1/scopes/<name>?listener=<scoped listener>&absent
 
 What a reload changes:
 
-- **Policies and limits**, on every listener: `allow`, `containers`, `pulls`, `builder_apparmor_profiles`, `allow_privileged_builders`, `clients`; and `api`, `body_limit`, `load_limit`, `daemon`, `spool`'s `limit`, `loads`, `ratio` and `unpacked`, `admin.scope_labels`, `shutdown_grace`, and a scoped listener's `limits`. A stream already open (attach, exec) goes on: it was allowed under the policy it began with. To end streams, restart YorvoGate, or revoke the credential they came with.
+- **Policies and limits**, on every listener: `allow`, `containers`, `pulls`, `builder_apparmor_profiles`, `allow_privileged_builders`, `expiry_removal`, `clients`; and `api`, `body_limit`, `load_limit`, `daemon`, `spool`'s `limit`, `loads`, `ratio` and `unpacked`, `admin.scope_labels`, `shutdown_grace`, and a scoped listener's `limits`. A stream already open (attach, exec) goes on: it was allowed under the policy it began with. To end streams, restart YorvoGate, or revoke the credential they came with.
 - **Credentials:** a trusted listener's `clients` pin removed, or a certificate whose CA is no longer in `client_ca`, ends the requests and streams that came with it (`by: revoked`), as a scope file's change does.
 - **Trusted listeners**, added and removed. A trusted listener whose `address`, `socket_group`, `tls` or `plaintext` changes is moved: it's closed, its connections and streams with it (`by: reload`), and opened again. One renamed is one removed and one added.
 - **Spool limits lowered** below what loads in flight hold: those loads finish, and new ones wait for their turn, or are told to retry, until what's held is under the new limits.
@@ -796,6 +812,7 @@ The optional `admin` listener answers an operator's monitoring, never Docker's A
 | `yorvogate_config_reloads_total` | counter | `result` (`reloaded`, `refused`) |
 | `yorvogate_config_last_reload_success` | gauge | — (1 before any reload) |
 | `yorvogate_approvals_total` | counter | `listener`, `event` (`asked`, `shown`, `approved`, `denied`, `used`, `expired`, `too-many`, `webhook-sent`, `webhook-failed`): [asks for a person's approval](#asking-a-person) |
+| `yorvogate_expiry_removals_total` | counter | `kind` (`container`, `network`, `volume`), `result` (`removed`, `failed`): [removal at expiry](#removal-at-expiry) |
 | `yorvogate_approvals_pending` | gauge | — : asks waiting for an answer, every listener's |
 | `yorvogate_config_info` | gauge | `sha256`: the configuration file in effect |
 | `go_goroutines`, `go_memstats_heap_alloc_bytes`, `go_memstats_sys_bytes`, `go_gc_heap_goal_bytes`, `go_gc_gomemlimit_bytes` | gauge | — : Go's runtime, as Prometheus's Go client names them (the heap's live objects, what the runtime has from the system, the next collection's goal, `GOMEMLIMIT`) |
@@ -814,7 +831,7 @@ One JSON line per decision on standard error, in a published format ([schema](..
 {"time":"…","level":"WARN","msg":"refused","log_version":1,"request_id":"5ffb2dfacc1b6c5b769473a8fffb9d0a","source":"uid=1000","method":"POST","path":"/v1.56/containers/create","listener":"sites","scope":"jane","status":403,"code":"policy.capability","reason":"container.create jane-php-1: adding the capability SYS_ADMIN isn't allowed (allowed: NET_BIND_SERVICE, CHOWN)","decision_ms":1.9}
 ```
 
-- `msg`: `allowed` or `refused` for a decision, `auth failed` for why an authentication failed (below), `stream opened` and `stream closed` for a stream; `configuration reloaded` and `configuration not reloaded` for a [reload](#reloading-the-configuration), `stopping` and `stopped` for a [stop](#stopping); `approval` for an ask's events ([asking a person](#asking-a-person)).
+- `msg`: `allowed` or `refused` for a decision, `auth failed` for why an authentication failed (below), `stream opened` and `stream closed` for a stream; `configuration reloaded` and `configuration not reloaded` for a [reload](#reloading-the-configuration), `stopping` and `stopped` for a [stop](#stopping); `approval` for an ask's events ([asking a person](#asking-a-person)); `scope expired`, and with removal `removed`, `not removed`, `scope removal` and `scope removed` ([expiring a scope](#expiring-a-scope)).
 - `request_id`: the request's ID, also in its answer's `X-Request-Id` header. A client's own `X-Request-Id` (1 to 64 of `A-Z a-z 0-9 . _ -`) is logged as `client_request_id`, so an orchestrator can find its operations. It's never the gate's ID, so one client can't make its lines look like another's.
 - `source`: where it came from. Over TCP, the peer's IP address and port. On a unix socket, `uid=<n>`, the connecting user as the kernel reports it.
 - `listener`, `method`, `path` (cut to 256 bytes), `endpoint`, `scope` (the authenticated scope), the headers that weren't forwarded (`headers_not_forwarded`, names only).

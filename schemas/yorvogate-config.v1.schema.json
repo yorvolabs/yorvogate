@@ -58,6 +58,7 @@
         "containers": {"$ref": "#/$defs/containers"},
         "builder_apparmor_profiles": {"type": "array", "items": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"}},
         "allow_privileged_builders": {"type": "boolean"},
+        "expiry_removal": {"type": "boolean", "description": "Scopes may ask for their containers, networks and volumes to be removed at their expiry (on_expiry: remove). Needs state_file."},
         "pulls": {"$ref": "#/$defs/pulls"},
         "tls": {
           "type": "object",
@@ -122,7 +123,7 @@
       "if": {"properties": {"mode": {"const": "trusted"}}},
       "then": {
         "required": ["allow"],
-        "not": {"anyOf": [{"required": ["scopes"]}, {"required": ["containers"]}, {"required": ["builder_apparmor_profiles"]}, {"required": ["allow_privileged_builders"]}, {"required": ["pulls"]}, {"required": ["require_peer_uids"]}, {"required": ["limits"]}, {"required": ["approvable"]}, {"required": ["approvals"]}]}
+        "not": {"anyOf": [{"required": ["scopes"]}, {"required": ["containers"]}, {"required": ["builder_apparmor_profiles"]}, {"required": ["allow_privileged_builders"]}, {"required": ["expiry_removal"]}, {"required": ["pulls"]}, {"required": ["require_peer_uids"]}, {"required": ["limits"]}, {"required": ["approvable"]}, {"required": ["approvals"]}]}
       },
       "else": {"required": ["scopes"], "not": {"anyOf": [{"required": ["allow"]}, {"required": ["clients"]}]}}
     },
