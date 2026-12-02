@@ -68,6 +68,15 @@ type Scope struct {
 	// its own or shared, must be internal, and so must its builders'. Its listener may require it of
 	// every scope (containers.egress).
 	Egress string `json:"egress,omitempty"`
+	// ExpiresAt (RFC 3339, with its zone; never when unset) is when the scope ends: from then on its
+	// requests are refused, its streams end and its socket closes. Its file stays valid, and its
+	// claims held, until the file is removed.
+	ExpiresAt string `json:"expires,omitempty"`
+	// OnExpiry is what happens at expiry: "refuse" (the default, and the only one now): its requests
+	// are refused, and its objects stay for the orchestrator to remove.
+	OnExpiry string `json:"on_expiry,omitempty"`
+
+	expires time.Time // parsed; zero: never
 
 	subnets []netip.Prefix
 	// Every scope's claims, on every listener, as the registry resolved them with it: the names,
@@ -195,6 +204,16 @@ func (s *Scope) Expiring(now time.Time, within time.Duration) (expired, soon []s
 	}
 
 	return expired, soon
+}
+
+// Expires is when the scope ends; zero when it doesn't.
+func (s *Scope) Expires() time.Time {
+	return s.expires
+}
+
+// Expired tells whether the scope has ended at a time: at its expiry, and after.
+func (s *Scope) Expired(now time.Time) bool {
+	return !s.expires.IsZero() && !now.Before(s.expires)
 }
 
 // PeerAllowed tells whether a connection's peer user may be the scope: any when it lists none.
@@ -616,6 +635,22 @@ func (s *Scope) check(f Folder) error {
 
 	if err := s.checkTokens(); err != nil {
 		return err
+	}
+
+	if s.ExpiresAt != "" {
+		expires, err := time.Parse(time.RFC3339, s.ExpiresAt)
+		if err != nil {
+			return fmt.Errorf("expires: %q must be a time in RFC 3339, with its zone (2026-12-03T14:00:00Z)", s.ExpiresAt)
+		}
+
+		s.expires = expires
+	}
+
+	switch {
+	case s.OnExpiry != "" && s.ExpiresAt == "":
+		return errors.New("on_expiry: only a scope that expires has it (add expires)")
+	case s.OnExpiry != "" && s.OnExpiry != "refuse":
+		return fmt.Errorf("on_expiry: %q isn't one (only refuse, or leave it out)", s.OnExpiry)
 	}
 
 	if err := s.checkPeers(f); err != nil {

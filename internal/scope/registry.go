@@ -1,6 +1,7 @@
 package scope
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Folder is one scoped listener's folder of scope files.
@@ -750,6 +752,9 @@ type Status struct {
 	// (refused, but its last valid claims are held for it) or "unknown" (no file)
 	State  string
 	Reason string
+	// When it's loaded: when it expires (zero: never), and what happens then
+	Expires  time.Time
+	OnExpiry string
 }
 
 // Status tells a scope's state on a listener, from the last published snapshot, and gives a channel
@@ -783,7 +788,9 @@ func (r *Registry) Status(listener, name string) (status Status, next <-chan str
 	switch {
 	case !present:
 	case view.views[name] != nil:
+		s := view.views[name]
 		status.State, status.FileSHA256 = "loaded", digest
+		status.Expires, status.OnExpiry = s.Expires(), cmp.Or(s.OnExpiry, "refuse")
 	case slices.Contains(snap.reserved, name):
 		status.State, status.FileSHA256, status.Reason = "reserved", digest, view.errors[name].Error()
 	default:
@@ -791,6 +798,27 @@ func (r *Registry) Status(listener, name string) (status Status, next <-chan str
 	}
 
 	return status, next, true
+}
+
+// NextExpiry is the earliest expiry after a time of the scopes the last reload found, every
+// listener's; zero when none expires after it.
+func (r *Registry) NextExpiry(after time.Time) time.Time {
+	snap := r.snapshot.Load()
+	if snap == nil {
+		return time.Time{}
+	}
+
+	var next time.Time
+
+	for _, f := range snap.folders {
+		for _, s := range f.views {
+			if at := s.Expires(); at.After(after) && (next.IsZero() || at.Before(next)) {
+				next = at
+			}
+		}
+	}
+
+	return next
 }
 
 // Listeners names the listeners whose scopes the registry holds.

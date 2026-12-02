@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // two folders, one per listener, read by one registry.
@@ -947,5 +948,40 @@ func TestAStateRecordsClaimsAreASet(t *testing.T) {
 	got := held["jane"]
 	if !slices.Equal(got.Prefixes, []string{"jane-", "jane_"}) || len(got.Images) != 1 || len(got.Builders) != 1 || len(got.Aliases) != 1 {
 		t.Errorf("read: %+v", got)
+	}
+}
+
+// The next expiry is the earliest still to come, of every listener's scopes.
+func TestTheNextExpiry(t *testing.T) {
+	sites, agents := t.TempDir(), t.TempDir()
+	now := time.Now().Truncate(time.Second)
+	file := func(value string, expires time.Time) string {
+		return `{"version": 1, "token_sha256": "` + digest(tok(value)) + `", "expires": "` + expires.UTC().Format(time.RFC3339) + `", "owner": {"label": "org.example.agent", "value": "` + value + `"}, "prefixes": ["` + value + `-"]}`
+	}
+
+	write(t, sites, "past", file("past", now.Add(-time.Hour)))
+	write(t, agents, "later", file("later", now.Add(2*time.Hour)))
+	write(t, agents, "soon", file("soon", now.Add(time.Hour)))
+	write(t, agents, "forever", `{"version": 1, "token_sha256": "`+digest(tok("f"))+`", "owner": {"label": "org.example.agent", "value": "forever"}, "prefixes": ["forever-"]}`)
+
+	r := NewRegistry([]Folder{{Listener: "sites", Dir: sites}, {Listener: "agents", Dir: agents}}, "")
+	if !r.NextExpiry(now).IsZero() {
+		t.Error("before the first reload")
+	}
+
+	reload(t, r)
+
+	for _, c := range []struct {
+		after, want time.Time
+	}{
+		{now, now.Add(time.Hour)},
+		{now.Add(-2 * time.Hour), now.Add(-time.Hour)},
+		// At an expiry, the next one: what's at it has expired
+		{now.Add(time.Hour), now.Add(2 * time.Hour)},
+		{now.Add(2 * time.Hour), time.Time{}},
+	} {
+		if got := r.NextExpiry(c.after); !got.Equal(c.want) {
+			t.Errorf("after %v: %v, want %v", c.after, got, c.want)
+		}
 	}
 }

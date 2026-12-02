@@ -19,6 +19,17 @@
     },
     "reason": {"type": "string", "description": "Why it's refused or reserved."},
     "matched": {"type": "boolean"},
+    "expiry": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["at", "on_expiry", "phase"],
+      "description": "Only when loaded, and only for a scope whose file has expires (added in 0.5).",
+      "properties": {
+        "at": {"type": "string", "format": "date-time", "description": "When the scope expires, in UTC."},
+        "on_expiry": {"type": "string", "x-list": "open", "examples": ["refuse"], "description": "What happens at expiry. Open: treat an unknown value as refuse."},
+        "phase": {"type": "string", "x-list": "open", "examples": ["active", "expired"], "description": "active: before its expiry. expired: from its expiry on, every request of it is refused and its socket is closed. Open: a later release may add phases."}
+      }
+    },
     "taken": {
       "type": "array",
       "minItems": 1,

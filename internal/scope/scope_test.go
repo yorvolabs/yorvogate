@@ -861,3 +861,63 @@ func TestCertificatePins(t *testing.T) {
 		t.Error("ValidName")
 	}
 }
+
+// A scope may say when it ends (expires, RFC 3339 with its zone): it's expired from that instant on,
+// and its file stays valid, its claims held, until it's removed.
+func TestAScopeExpires(t *testing.T) {
+	dir := t.TempDir()
+	expires := time.Now().Add(time.Hour).Truncate(time.Second)
+	write(t, dir, "agent", `{"version": 1, "token_sha256": "`+digest(tok("a"))+`", "expires": "`+expires.Format(time.RFC3339)+`", "owner": {"label": "org.example.agent", "value": "agent"}, "prefixes": ["agent-"]}`)
+	write(t, dir, "forever", `{"version": 1, "token_sha256": "`+digest(tok("f"))+`", "owner": {"label": "org.example.agent", "value": "forever"}, "prefixes": ["forever-"]}`)
+	store := testStore(t, dir, false)
+
+	s, err := store.Get("agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !s.Expires().Equal(expires) || s.Expired(expires.Add(-time.Nanosecond)) || !s.Expired(expires) || !s.Expired(expires.Add(time.Hour)) {
+		t.Errorf("expires %v: before, at, after", s.Expires())
+	}
+
+	f, _ := store.Get("forever")
+	if !f.Expires().IsZero() || f.Expired(time.Now().Add(100*365*24*time.Hour)) {
+		t.Error("a scope without expires expired")
+	}
+
+	// Expired, it's still loaded: its claims are held while its file is there
+	if names, invalid, _ := store.Scopes(); len(names) != 2 || len(invalid) != 0 {
+		t.Errorf("names %v, invalid %v", names, invalid)
+	}
+
+	for _, bad := range []string{"tomorrow", "2026-12-03T14:00:00", "2026-12-03", "2026-13-03T14:00:00Z"} {
+		write(t, dir, "agent", `{"version": 1, "token_sha256": "`+digest(tok("a"))+`", "expires": "`+bad+`", "owner": {"label": "org.example.agent", "value": "agent"}, "prefixes": ["agent-"]}`)
+		if _, err := store.Get("agent"); err == nil || !strings.Contains(err.Error(), "expires") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}
+
+// on_expiry is refuse, and only on a scope that expires.
+func TestOnExpiry(t *testing.T) {
+	dir := t.TempDir()
+	store := testStore(t, dir, false)
+	base := `{"version": 1, "token_sha256": "` + digest(tok("a")) + `", "owner": {"label": "org.example.agent", "value": "agent"}, "prefixes": ["agent-"]`
+
+	for _, c := range []struct {
+		fields, refused string
+	}{
+		{`"expires": "2026-12-03T14:00:00Z", "on_expiry": "refuse"`, ""},
+		{`"expires": "2026-12-03T14:00:00+01:00"`, ""},
+		{`"on_expiry": "refuse"`, "on_expiry: only a scope that expires"},
+		{`"expires": "2026-12-03T14:00:00Z", "on_expiry": "remove"`, `on_expiry: "remove" isn't one`},
+		{`"expires": "2026-12-03T14:00:00Z", "on_expiry": "Refuse"`, `on_expiry: "Refuse" isn't one`},
+	} {
+		write(t, dir, "agent", base+", "+c.fields+"}")
+
+		_, err := store.Get("agent")
+		if c.refused == "" && err != nil || c.refused != "" && (err == nil || !strings.Contains(err.Error(), c.refused)) {
+			t.Errorf("%s: %v", c.fields, err)
+		}
+	}
+}

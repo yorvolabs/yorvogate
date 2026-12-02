@@ -183,7 +183,18 @@ func serve(ctx context.Context, path string, log *slog.Logger) error {
 	ticker := time.NewTicker(scanInterval)
 	defer ticker.Stop()
 
+	// A scan at each scope's expiry, to the instant: its streams end and its socket closes then, not at
+	// the next tick
+	expiry := time.NewTimer(time.Hour)
+	defer expiry.Stop()
+
 	for {
+		if next := registry.NextExpiry(time.Now()); next.IsZero() {
+			expiry.Stop()
+		} else {
+			expiry.Reset(time.Until(next))
+		}
+
 		select {
 		case <-ctx.Done():
 			p.drain()
@@ -199,6 +210,8 @@ func serve(ctx context.Context, path string, log *slog.Logger) error {
 		case <-ticker.C:
 			p.scan()
 			p.metrics.FlushAuthLog(log)
+		case <-expiry.C:
+			p.scan()
 		case <-registry.Requests():
 			// A scope-status request waits for a scope file just written or removed
 			p.scan()

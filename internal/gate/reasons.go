@@ -70,6 +70,7 @@ const (
 	CodeScopeRequests        Code = "scope.too-many-requests"
 	CodeScopeConnections     Code = "scope.too-many-connections"
 	CodeScopeConnectionBound Code = "scope.connection-bound"
+	CodeScopeExpired         Code = "scope.expired"
 
 	CodeLoadTooLarge   Code = "load.too-large"
 	CodeLoadSpoolFull  Code = "load.spool-full"
@@ -145,6 +146,7 @@ var Codes = map[Code]string{
 
 	CodeScopeRequests:        "The scope has as many requests in flight as the listener allows (limits.requests): retry when one ends (Retry-After).",
 	CodeScopeConnections:     "The scope has as many connections open as the listener allows (limits.connections): use one of them. The connection is closed.",
+	CodeScopeExpired:         "The scope has expired (its file's expires): every request of it is refused until the file gives a later time, or is removed.",
 	CodeScopeConnectionBound: "The connection is another scope's: a connection is the scope of its first request. The connection is closed.",
 
 	CodeLoadTooLarge:   "The image archive is larger than load_limit, or than the spool (spool.limit).",

@@ -220,8 +220,16 @@ func (s *Sockets) Scan() error {
 		return err
 	}
 
-	valid := make(map[string]bool, len(names))
+	// An expired scope's socket is closed as a removed one's, and not opened again until its file
+	// gives a later time
+	valid, expired := make(map[string]bool, len(names)), map[string]bool{}
 	for _, name := range names {
+		if s, err := s.gate.scopes.Get(name); err == nil && s.Expired(clock()) {
+			expired[name] = true
+
+			continue
+		}
+
 		valid[name] = true
 	}
 
@@ -242,6 +250,8 @@ func (s *Sockets) Scan() error {
 
 		if err, ok := invalid[name]; ok {
 			s.log.Warn("socket closed: its scope isn't valid", "scope", name, "reason", err.Error())
+		} else if expired[name] {
+			s.log.Info("socket closed: its scope expired", "scope", name)
 		} else {
 			s.log.Info("socket closed: its scope was removed", "scope", name)
 		}
@@ -250,7 +260,7 @@ func (s *Sockets) Scan() error {
 	var failed []error
 
 	for _, name := range names {
-		if _, ok := s.open[name]; ok {
+		if _, ok := s.open[name]; ok || expired[name] {
 			continue
 		}
 

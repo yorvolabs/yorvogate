@@ -439,6 +439,22 @@ func report(c *config.Config, registry *scope.Registry, reported map[string]stri
 		}
 	}
 
+	// A scope that has expired, told once per expiry
+	for _, l := range c.Listeners {
+		if l.Mode != config.Scoped {
+			continue
+		}
+
+		store := registry.Store(l.Name)
+		names, _, _ := store.Scopes()
+
+		for _, name := range names {
+			if s, err := store.Get(name); err == nil && s.Expired(time.Now()) {
+				now["expired/"+l.Name+"/"+name] = s.ExpiresAt
+			}
+		}
+	}
+
 	for _, l := range c.Listeners {
 		if l.Mode != config.Scoped || l.SocketBound() {
 			continue
@@ -475,6 +491,9 @@ func report(c *config.Config, registry *scope.Registry, reported map[string]stri
 
 		if key == "state" {
 			log.Error("state file", "reason", why)
+		} else if scoped, ok := strings.CutPrefix(key, "expired/"); ok {
+			listener, name, _ := strings.Cut(scoped, "/")
+			log.Info("scope expired", "listener", listener, "scope", name, "expires", why)
 		} else if listener, ok := strings.CutPrefix(key, "tokens/"); ok {
 			log.Warn("scope tokens", "listener", listener, "warning", why)
 		} else {

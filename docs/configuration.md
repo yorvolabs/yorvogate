@@ -79,7 +79,7 @@ Every answer tells the client the newest API version both Docker and YorvoGate s
 
 A scoped listener can give each scope a unix socket of its own instead of one address: `scope_sockets: <folder>` in place of `address`. For each valid scope file, YorvoGate makes `<folder>/<scope>.sock`; a request on it is that scope's, with no header and no token. This is how builds are scoped: buildx doesn't send `config.json`'s `HttpHeaders` on its own connections, but it connects to whatever socket its Docker context names.
 
-- A socket comes with its scope file and goes with it. The folders of scope files are read again every 2 seconds, and at once on `SIGHUP`. A scope removed, or no longer valid, has its socket closed, with every connection on it, streams (attach, exec) included.
+- A socket comes with its scope file and goes with it. The folders of scope files are read again every 2 seconds, and at once on `SIGHUP`. A scope removed, no longer valid, or expired has its socket closed, with every connection on it, streams (attach, exec) included.
 - A request on a scope's socket that names a scope (`X-YorvoGate-Scope`) must name that one: one that names another is refused, never acted on as the other.
 - `token_sha256` is optional in the scope files of such a listener. A scope file with one may serve a token listener too.
 - YorvoGate makes the sockets, so its user needs write access to the folder. Sockets are mode `0660`, owned by YorvoGate's user and `socket_group`. They're made so that no one else can connect before the mode and group are set. A file at a socket's path that isn't a socket is left alone, and the scope's socket isn't made (it's logged, and tried again at the next scan).
@@ -270,6 +270,8 @@ One case is left to the orchestrator: if tenant `jane` has a Compose service nam
 - `networks` (optional): shared networks it may join besides its own, each with the `aliases` it may take and the `addresses` it may ask for there (none if left out). An alias is written as Docker's DNS keeps it: lowercase letters, digits, `-` and `_` (Compose's `demo_x-php-1`), labels of 1 to 63 characters separated by `.`, 253 in all. A container may take it in any case (`WEB` is `web` to Docker), never with a trailing dot (`web.` is another name to Docker), and no label of an alias may be of a container ID's form (12 hex digits). An alias with a dot is the scope's on that network, as a prefix is: another scope listing it there collides. One under a scope's prefix is that scope's container's name, which no other scope may list. A bare name (`web`, a Compose service's) is shared: see the [threat model](threat-model.md#out-of-scope).
 - `certificates` (optional, on an mTLS listener): its client certificates' public keys, each `{"sha256": "<the SHA-256 of the SubjectPublicKeyInfo>"}`, at most 8. When listed, only those certificates are the scope. See [TLS and client certificates](#tls-and-client-certificates).
 - `egress` (optional): `none` keeps its containers and builders on internal networks only. See [egress](#egress). The listener's `containers.egress: none` does the same for every scope.
+- `expires` (optional): when the scope ends, in RFC 3339 with its zone (`2026-12-03T14:00:00Z`). See [expiring a scope](#expiring-a-scope).
+- `on_expiry` (optional, only with `expires`): what happens then. `refuse`, the default, is the only value.
 - `subnets` (optional): where its networks' addresses must be, in CIDR form: each network it creates names its subnet, inside one of these (otherwise Docker picks from its own pools).
 - `builders` (optional): its BuildKit builders, by exact name (no wildcard), each one scope's only, and outside every scope's prefixes (`buildkit-jane`, not `jane-buildkit`): a name a prefix covers is a container's of that scope, and the file is refused. See [builders](#builders). 0.1's `containers` key is refused: a container a scope "used" was fully its own, privileged or not.
 
@@ -543,6 +545,19 @@ A scope's token is compared with every one it has, in constant time, and always 
 
 `yorvogate check`, and a running gate's log once each, name a scope's tokens that have expired (they're kept in the file, and refused: remove them) and those expiring within 7 days, by the first 12 digits of their digest.
 
+### Expiring a scope
+
+A scope for a session of known length, such as an agent's, can say when it ends: `"expires": "2026-12-03T14:00:00Z"`. From that instant:
+
+- Every request of the scope is refused with `scope.expired` (403), `_ping` included, whichever way it authenticates. It's checked at each request, to the instant.
+- Its requests being answered end, streams included, and its socket closes on a [scope-sockets](#scope-sockets) listener. YorvoGate reads the scope files at the expiry for this, not at its next scan. The log says `scope expired` once, with `listener`, `scope` and `expires`.
+- Its objects stay. Remove them through a trusted listener, then remove the scope file.
+- **The scope keeps its claims** for as long as its file is there: its owner label, prefixes, image namespaces and builders stay its own, so no other scope can take a name whose object may still be there. Removing the file releases them, as for any scope.
+
+A file whose `expires` has already passed is valid, and its scope is expired from the start. Writing a later `expires` brings the scope back at the next read. The [scope status](#scope-status) says when a scope expires and whether it has. `expires` follows the host's clock: a clock set forward ends a scope early.
+
+YorvoGate 0.4 and earlier refuse a scope file with `expires` or `on_expiry`, as they refuse any field they don't know.
+
 ### Peer users
 
 On a listener with a unix `address`, the kernel knows which user connected (`SO_PEERCRED`). A scope file's `peer_uids: [1000, …]` makes its token the scope only over a connection from one of those users. A request from another, its token proved, is refused naming its user. YorvoGate reads it once per connection, when the connection is made. A listener's `require_peer_uids: true` makes every scope on it list them, and a scope file without them is refused.
@@ -570,7 +585,8 @@ GET /_yorvogate/v1/scopes/<name>?listener=<scoped listener>&absent
 - With `sha256`, the request waits (10 seconds at most) until that listener's scope file is the one with that SHA-256, whatever its state: write the file (by renaming a complete one over it), then ask with its SHA-256, and the answer is about that file and no older one. With `absent`, it waits until the scope has no file (`unknown`). YorvoGate scans the folders at once for such a request, rather than at its next scan.
 - A wait that ends without what it waited for answers **408** with `"matched": false` and the state as it is: treat it as a failure, never as the state you waited for. A match answers 200 with `"matched": true`.
 - `generation` counts the snapshots of the scope files since the start: it's for information, not proof that a write is in one.
-- The answer is open for additions: a release may add optional fields within version 1 (0.4 added `taken`), so ignore the fields you don't know. Validate with the schema of the release you run.
+- The answer is open for additions: a release may add optional fields within version 1 (0.4 added `taken`, 0.5 `expiry`), so ignore the fields you don't know. Validate with the schema of the release you run.
+- `expiry` (only when it's `loaded`, and only for a scope whose file has `expires`): `{"at": "<UTC>", "on_expiry": "refuse", "phase": "active"}`. `phase` is `active` before the expiry and `expired` from it on (an open list). An expired scope stays `loaded`, since it keeps its claims. See [expiring a scope](#expiring-a-scope).
 - `taken` (only when it's `loaded`, and only when there are any): the containers, networks and volumes under the scope's prefixes that carry another owner's label, each with its `kind`, `name` and `owner` (`scope <name>`, or `<label>=<value>` of an owner no scope has now). Another scope made them before this one's file was valid: a shorter prefix's scope while this one didn't exist yet (jane creating `jane-shop-web-1` before site `jane-shop`), or a scope since removed. The scope can't create those names: its create is refused as taken (409), without saying whose. **Treat `taken` as a conflict to stop on, not a state to wait out**: it doesn't clear by itself. Decide what to do with the other owner's objects (through a trusted listener), or give the scope other names. If the names can't be listed, the answer is 502, never one without them. `check --docker` warns of them too.
 
 ## Reloading the configuration
@@ -689,6 +705,7 @@ A refusal that collects several problems (a container's, network's or volume's c
 | `route.unknown-endpoint` | An endpoint YorvoGate doesn't know (a newer Docker's, or none of Docker's). |
 | `scope.connection-bound` | The connection is another scope's: a connection is the scope of its first request. The connection is closed. |
 | `scope.endpoint-not-allowed` | The endpoint isn't one a scope may use. |
+| `scope.expired` | The scope has expired (its file's expires): every request of it is refused until the file gives a later time, or is removed. |
 | `scope.image-not-own` | The image name isn't in the scope's image namespaces. |
 | `scope.label-not-own` | The object doesn't carry the scope's owner label, or carries another scope's. |
 | `scope.name-not-own` | The name isn't under the scope's prefixes. |
