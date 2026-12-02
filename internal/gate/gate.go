@@ -485,6 +485,11 @@ func (g *Gate) decided(r *http.Request, entry *slog.Logger) (*http.Request, *sco
 			return nil, nil, err
 		}
 
+		// A version Docker doesn't serve is refused before anything is checked or looked up
+		if err := daemon.serves(req.Version); err != nil {
+			return nil, nil, err
+		}
+
 		if err := notAForm(r); err != nil {
 			return nil, nil, err
 		}

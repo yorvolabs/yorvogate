@@ -85,6 +85,7 @@ const (
 	CodeDaemonUnknown     Code = "daemon.unavailable"
 	CodeDockerUnreachable Code = "daemon.unreachable"
 	CodeAnswerTooLarge    Code = "daemon.answer-too-large"
+	CodeVersionNotServed  Code = "daemon.version-not-served"
 )
 
 // Codes are the codes and what each means: the configuration docs' table (docs/configuration.md#reason-codes).
@@ -160,6 +161,7 @@ var Codes = map[Code]string{
 	CodeDaemonUnknown:     "Something of Docker's own that a check needs couldn't be read (its platform).",
 	CodeDockerUnreachable: "Docker didn't answer a request YorvoGate forwarded.",
 	CodeAnswerTooLarge:    "Docker's answer is larger than YorvoGate passes on (an image of its list over 1 MiB, the scope's list over 64 MiB, another answer over 16 MiB).",
+	CodeVersionNotServed:  "The request's API version is one YorvoGate serves, but Docker on this host doesn't (newer or older than its range).",
 }
 
 // problem is one of the reasons a request is refused: its code, where it is, what's allowed there,

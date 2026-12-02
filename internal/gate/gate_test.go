@@ -85,8 +85,10 @@ type docker struct {
 	extra []fakeObject
 	// Whether it's down (restarting): no answer at all
 	down bool
-	// The oldest API version it serves ("1.40" unless a test changes it)
-	apiMin string
+	// The oldest API version it serves ("1.40" unless a test changes it), and a version answer
+	// without it
+	apiMin   string
+	noMinAPI bool
 }
 
 // allContainers are the usual containers and the test's own.
@@ -482,14 +484,19 @@ func (d *docker) inspect(w http.ResponseWriter, r *http.Request) {
 		}
 
 		d.mu.Lock()
-		apiMin := d.apiMin
+		apiMin, noMin := d.apiMin, d.noMinAPI
 		d.mu.Unlock()
 
 		if apiMin == "" {
 			apiMin = "1.40"
 		}
 
-		_ = json.NewEncoder(w).Encode(map[string]any{"Os": "linux", "Arch": arch, "ApiVersion": d.apiVersion(), "MinAPIVersion": apiMin})
+		answer := map[string]any{"Os": "linux", "Arch": arch, "ApiVersion": d.apiVersion(), "MinAPIVersion": apiMin}
+		if noMin {
+			delete(answer, "MinAPIVersion")
+		}
+
+		_ = json.NewEncoder(w).Encode(answer)
 
 		return
 	}

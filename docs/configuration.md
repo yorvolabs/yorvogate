@@ -73,7 +73,7 @@ listeners:                              # at least one
     # plaintext: i-understand           # off loopback without mTLS: cleartext, readable and replayable
 ```
 
-Every answer tells the client the newest API version both Docker and YorvoGate serve: a newer Docker's own (in the `Api-Version` header and in `/version`) is given as `max`, and Docker's minimum as `min` when it's older. A Docker older than `min` keeps its own version: no version is served by both, and YorvoGate refuses its clients' requests, saying so. A client that negotiates its version, as the Docker CLI, Compose and buildx do, then asks for one YorvoGate serves, so upgrading Docker before YorvoGate doesn't lock clients out.
+Every answer tells the client the newest API version both Docker and YorvoGate serve: a newer Docker's own (in the `Api-Version` header and in `/version`) is given as `max`, and Docker's minimum as `min` when it's older. A Docker older than `min` keeps its own version: no version is served by both, and YorvoGate refuses its clients' requests, saying so. A client that negotiates its version, as the Docker CLI, Compose and buildx do, then asks for one YorvoGate serves, so upgrading Docker before YorvoGate doesn't lock clients out. A scope's request for a version YorvoGate serves but Docker doesn't (newer than Docker's newest, or older than its oldest, as a client that pins its version may send) is refused with `daemon.version-not-served` before anything is checked, naming the versions both serve. Until Docker's versions have been read, or when Docker doesn't give its oldest, Docker answers instead. A trusted listener leaves the version to Docker.
 
 ## Scope sockets
 
@@ -632,6 +632,7 @@ A refusal that collects several problems (a container's, network's or volume's c
 | `daemon.defaults-unsafe` | Docker's defaults would widen what scopes may do (or couldn't be read). |
 | `daemon.unavailable` | Something of Docker's own that a check needs couldn't be read (its platform). |
 | `daemon.unreachable` | Docker didn't answer a request YorvoGate forwarded. |
+| `daemon.version-not-served` | The request's API version is one YorvoGate serves, but Docker on this host doesn't (newer or older than its range). |
 | `gate.undecided` | YorvoGate couldn't decide on the request (an error of its own, or Docker's while it looked something up). |
 | `header.content-type` | The Content-Type isn't one value, or isn't valid. |
 | `header.form-body` | A form body, whose parameters Docker would read over the checked query. |

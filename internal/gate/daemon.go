@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/yorvolabs/yorvogate/internal/config"
+	"github.com/yorvolabs/yorvogate/internal/route"
 )
 
 // What a scope's container leaves unset, Docker fills from its own configuration. YorvoGate writes the
@@ -62,7 +63,8 @@ type daemonState struct {
 	runtime string
 	// Docker's default log driver: a container's log options are its own when it names none
 	logDriver string
-	// Docker's API versions, and why they don't overlap the gate's ("" when they do)
+	// Docker's API versions ("" where Docker didn't say), and why they don't overlap the gate's
+	// ("" when they do)
 	apiMin, apiMax string
 	apiMismatch    string
 	// Whether this read reached Docker at all
@@ -117,7 +119,7 @@ func judgedBy(info dockerInfo, apiMin, apiMax string, c *config.Config) *daemonS
 
 	lowest, highest := c.Versions()
 	if apiMax != "" && (older(apiMax, lowest.String()) || older(highest.String(), apiMin)) {
-		state.apiMismatch = fmt.Sprintf("Docker serves API %s to %s, YorvoGate %s to %s: no version is both's", apiMin, apiMax, lowest, highest)
+		state.apiMismatch = fmt.Sprintf("Docker serves API %s, YorvoGate %s to %s: no version is both's", span(apiMin, apiMax), lowest, highest)
 	}
 
 	return state
@@ -181,8 +183,9 @@ func (d *Defaults) Read(ctx context.Context) *daemonState {
 	return state
 }
 
-// versions reads Docker's API versions, to tell whether they overlap the gate's: none
-// when they can't be read.
+// versions reads Docker's API versions, to tell whether they overlap the gate's: none when they
+// can't be read, and no minimum when Docker gives none (never its maximum in its place: that would
+// refuse every older version Docker serves).
 func (d *Defaults) versions(ctx context.Context) (apiMin, apiMax string) {
 	var v struct {
 		APIVersion    string `json:"ApiVersion"`
@@ -193,11 +196,46 @@ func (d *Defaults) versions(ctx context.Context) (apiMin, apiMax string) {
 		return "", ""
 	}
 
-	if v.MinAPIVersion == "" {
-		return v.APIVersion, v.APIVersion
+	return v.MinAPIVersion, v.APIVersion
+}
+
+// span says a range of Docker's API versions, its minimum unknown or not.
+func span(apiMin, apiMax string) string {
+	if apiMin == "" {
+		return "up to " + apiMax
 	}
 
-	return v.MinAPIVersion, v.APIVersion
+	return apiMin + " to " + apiMax
+}
+
+// serves refuses a request for an API version that Docker, by this read, doesn't serve: newer than
+// its newest, or older than its oldest. An unversioned request (_ping) and a bound Docker didn't give
+// pass, and Docker answers them. The refusal names the versions both serve, which /version already
+// tells every scope.
+func (s *daemonState) serves(v *route.Version) error {
+	if v == nil {
+		return nil
+	}
+
+	newest, errMax := route.ParseVersion(s.apiMax)
+	// An oldest Docker didn't give is the zero version, older than any: no bound
+	oldest, errMin := route.ParseVersion(s.apiMin)
+
+	if (errMax != nil || !newest.Less(*v)) && !v.Less(oldest) {
+		return nil
+	}
+
+	lowest, highest := s.config.Versions()
+	if s.apiMismatch != "" {
+		return refuse(http.StatusBadRequest, CodeVersionNotServed, at(inPath, ""), nothingAllowed, "API version %s isn't served by Docker on this host (it serves %s, none of them one YorvoGate serves)", v, span(s.apiMin, s.apiMax))
+	}
+
+	both := lowest.String()
+	if errMin == nil {
+		both = clampMin(s.apiMin, lowest)
+	}
+
+	return refuse(http.StatusBadRequest, CodeVersionNotServed, at(inPath, ""), nothingAllowed, "API version %s isn't served by Docker on this host (it serves %s to %s)", v, both, clamp(s.apiMax, highest))
 }
 
 // older tells whether API version a is older than b ("1.44" < "1.56").
