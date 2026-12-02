@@ -43,6 +43,15 @@ func TestTheAdvertisedAPIVersionIsOneTheGateServes(t *testing.T) {
 				}
 			}
 
+			// A scope may ask only for a version Docker serves too (TestAVersionDockerDoesntServeIsRefused)
+			if daemon == "1.40" && listener == "sites" {
+				if status, answer := send(t, server, "GET", "/v1.44/version", "", header); status != http.StatusBadRequest || problemsOf(t, answer).Code != CodeVersionNotServed {
+					t.Errorf("Docker %s, %s /version: %d %s", daemon, listener, status, answer)
+				}
+
+				continue
+			}
+
 			status, answer := send(t, server, "GET", "/v1.44/version", "", header)
 
 			var v struct {
