@@ -2,6 +2,7 @@ package gate
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base32"
@@ -68,11 +69,18 @@ type Approvals struct {
 	now   func() time.Time
 	// Told of each change of an ask (logged and counted)
 	changed func(a ask, event string, fields ...any)
+	// The keys' secret: random, made at start and never written, so a key (logged, and shown on
+	// the admin socket) can't be recomputed from what's guessable of a request, its registry
+	// credentials included
+	secret []byte
 }
 
 // NewApprovals is an empty set of asks.
 func NewApprovals() *Approvals {
-	return &Approvals{byID: map[string]*ask{}, byKey: map[string]*ask{}, now: time.Now, changed: func(ask, string, ...any) {}}
+	secret := make([]byte, 32)
+	_, _ = rand.Read(secret)
+
+	return &Approvals{byID: map[string]*ask{}, byKey: map[string]*ask{}, now: time.Now, changed: func(ask, string, ...any) {}, secret: secret}
 }
 
 // Notify has each change of an ask told (an event: asked, shown, approved, denied, used, expired,
@@ -319,11 +327,11 @@ var lowerBase32 = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPad
 // keyTag is the key's domain: a key of another kind, or another version of this one, never equals it.
 const keyTag = "yorvogate-approval-key/1\x00"
 
-// requestKey is a request's key: the SHA-256 of what the gate would forward, and for whom, under
-// which policy. Each field is given with its length, so no two splittings of the same bytes are the
-// same key.
-func requestKey(listener, policy, scope, method, endpoint, path, query string, body []byte) string {
-	h := sha256.New()
+// requestKey is a request's key: the HMAC-SHA-256, under the process's secret, of what the gate would
+// forward, and for whom, under which policy. Each field is given with its length, so no two
+// splittings of the same bytes are the same key.
+func requestKey(secret []byte, listener, policy, scope, method, endpoint, path, query string, body []byte) string {
+	h := hmac.New(sha256.New, secret)
 	h.Write([]byte(keyTag))
 
 	for _, f := range [][]byte{[]byte(listener), []byte(policy), []byte(scope), []byte(method), []byte(endpoint), []byte(path), []byte(query), body} {

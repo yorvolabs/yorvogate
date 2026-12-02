@@ -331,9 +331,11 @@ func TestAnApprovalIsForItsRequestOnly(t *testing.T) {
 // The key: each field is given with its length, so no two splittings of the same bytes are the same
 // key, and every field counts.
 func TestRequestKeysDontCollide(t *testing.T) {
+	secret := NewApprovals().secret
+
 	fields := []string{"ask", "policy", "jane", "POST", "container.create", "/v1.56/containers/create", "name=jane-php-1"}
 	key := func(f []string, body string) string {
-		return requestKey(f[0], f[1], f[2], f[3], f[4], f[5], f[6], []byte(body))
+		return requestKey(secret, f[0], f[1], f[2], f[3], f[4], f[5], f[6], []byte(body))
 	}
 
 	base := key(fields, "{}")
@@ -794,4 +796,38 @@ var approvalSchema = func() *jsonschema.Schema {
 
 func jsonUnmarshalAny(s string) (any, error) {
 	return jsonschema.UnmarshalJSON(strings.NewReader(s))
+}
+
+// A key is keyed by the process's secret: the same request in two gate processes has two keys, and
+// neither is the plain SHA-256 of what's guessable of it (a log reader can't test credentials).
+func TestRequestKeysAreTheProcesss(t *testing.T) {
+	first, second := NewApprovals(), NewApprovals()
+	fields := []string{"ask", "policy", "jane", "POST", "image.create", "/v1.56/images/create", "fromImage=ghcr.io%2Fjane%2Ftool\x00c2VjcmV0"}
+	key := func(a *Approvals) string {
+		return requestKey(a.secret, fields[0], fields[1], fields[2], fields[3], fields[4], fields[5], fields[6], nil)
+	}
+
+	if len(first.secret) != 32 || key(first) == key(second) {
+		t.Errorf("two processes, one key: %s", key(first))
+	}
+
+	if once, again := key(first), key(first); once != again {
+		t.Error("one process, two keys")
+	}
+
+	if key(&Approvals{}) == key(first) {
+		t.Error("the secret doesn't count")
+	}
+
+	// Two gates' asks of the same request, in two processes, have two keys
+	d := startDocker(t)
+	c := askingConfig(t, d, widely, noHold)
+	one, _ := askingGate(t, d, c, "ask", first)
+	two, _ := askingGate(t, d, c, "ask", second)
+	asked(t, one, "POST", createJane, encode(withNetAdmin()), asJane)
+	asked(t, two, "POST", createJane, encode(withNetAdmin()), asJane)
+
+	if k1, k2 := first.list(nil)[0].Key, second.list(nil)[0].Key; k1 == k2 || len(k1) != 64 {
+		t.Errorf("keys: %s %s", k1, k2)
+	}
 }
