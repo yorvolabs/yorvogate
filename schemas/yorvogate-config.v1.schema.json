@@ -100,7 +100,17 @@
           "properties": {
             "hold": {"type": "string", "description": "How long a request waits for an answer: a duration from 0s to 60s (default 30s)."},
             "lifetime": {"type": "string", "description": "How long an ask, and its approval, lasts: a duration from 1m to 1h (default 10m)."},
-            "pending": {"type": "integer", "minimum": 1, "maximum": 16, "description": "A scope's asks waiting at once (default 4)."}
+            "pending": {"type": "integer", "minimum": 1, "maximum": 16, "description": "A scope's asks waiting at once (default 4)."},
+            "webhook": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["url", "secret_file"],
+              "description": "Where each new ask is posted, signed (yorvogate-webhook.v1.schema.json). It only notifies: an ask is answered on the admin listener's unix socket alone.",
+              "properties": {
+                "url": {"type": "string", "pattern": "^(https://[^/@#]+(/[^#]*)?|http://(127\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}|\\[::1\\])(:[0-9]{1,5})?(/[^#]*)?)$", "description": "https, or http to a loopback address (127.0.0.0/8, [::1]); no user, password or fragment."},
+                "secret_file": {"type": "string", "pattern": "^/", "description": "The absolute name of the file of the key the posts are signed with (HMAC-SHA256): at least 32 bytes, trailing white space not part of it."}
+              }
+            }
           }
         }
       },

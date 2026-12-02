@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yorvolabs/yorvogate/schemas/yorvogate-webhook.v1.schema.json",
+  "title": "YorvoGate webhook post, format 1",
+  "description": "What a listener's approvals.webhook is posted of each new ask (docs/configuration.md#asking-a-person). Its X-YorvoGate-Signature header is sha256= and the hex HMAC-SHA256 of the body's bytes under the secret_file's key; sent is inside what's signed, so a receiver can refuse an old post. It only notifies: an ask is answered on the admin listener's unix socket alone, and the answer to a post is ignored. Open for additions within its version.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["webhook_version", "event", "sent", "approval"],
+  "properties": {
+    "webhook_version": {"const": 1},
+    "event": {"type": "string", "x-list": "open", "examples": ["asked"], "description": "Open: what happened to the ask. Treat an event you don't know as nothing to act on."},
+    "sent": {"type": "string", "format": "date-time", "description": "When YorvoGate sent the post (RFC 3339, UTC)."},
+    "approval": {"$ref": "yorvogate-approval.v1.schema.json"}
+  }
+}

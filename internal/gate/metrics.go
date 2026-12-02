@@ -96,7 +96,7 @@ var metricHelp = map[string]string{
 	"yorvogate_limit_log_dropped_total":    "refused log lines of scopes past their limits dropped by the per-scope and global limits.",
 	"yorvogate_config_reloads_total":       "Reloads of the configuration (SIGHUP), by result: reloaded or refused.",
 	"yorvogate_config_last_reload_success": "Whether the last reload of the configuration was taken (1 before any).",
-	"yorvogate_approvals_total":            "Changes of asks for a person's approval, by listener and event: asked, shown, approved, denied, used, expired, too-many.",
+	"yorvogate_approvals_total":            "Changes of asks for a person's approval, by listener and event: asked, shown, approved, denied, used, expired, too-many, webhook-sent, webhook-failed.",
 }
 
 // NewMetrics are a process's metrics.

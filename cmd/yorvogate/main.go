@@ -216,6 +216,11 @@ func check(path string, docker bool, stdout io.Writer) error {
 		return err
 	}
 
+	// A webhook's key, read as a post would read it
+	if err := gate.CheckWebhooks(c); err != nil {
+		return err
+	}
+
 	for _, d := range c.Deprecations() {
 		fmt.Fprintf(stdout, "warning: %s\n", d)
 	}

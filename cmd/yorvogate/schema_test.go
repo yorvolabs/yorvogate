@@ -118,6 +118,10 @@ func TestTheSchemasRefuseMistakes(t *testing.T) {
 		"a log option without values": strings.Replace(base, "scopes: /etc/s", "scopes: /etc/s, containers: {log_options: {syslog-address: []}}", 1),
 		"a negative log buffer":       strings.Replace(base, "scopes: /etc/s", "scopes: /etc/s, containers: {max_log_buffer: -1}", 1),
 		"without_lsm not a bool":      "daemon: {without_lsm: yes please}\n" + base,
+		"a webhook over plain http":   strings.Replace(base, "scopes: /etc/s", "scopes: /etc/s, approvable: {capabilities: [NET_ADMIN]}, approvals: {webhook: {url: 'http://approvals.example/', secret_file: /etc/k}}", 1),
+		"a webhook with credentials":  strings.Replace(base, "scopes: /etc/s", "scopes: /etc/s, approvable: {capabilities: [NET_ADMIN]}, approvals: {webhook: {url: 'https://u:p@approvals.example/', secret_file: /etc/k}}", 1),
+		"a webhook without its key":   strings.Replace(base, "scopes: /etc/s", "scopes: /etc/s, approvable: {capabilities: [NET_ADMIN]}, approvals: {webhook: {url: 'https://approvals.example/'}}", 1),
+		"a webhook key not absolute":  strings.Replace(base, "scopes: /etc/s", "scopes: /etc/s, approvable: {capabilities: [NET_ADMIN]}, approvals: {webhook: {url: 'https://approvals.example/', secret_file: k}}", 1),
 	} {
 		if cs.Validate(asJSON(t, content)) == nil {
 			t.Errorf("config, %s: accepted", name)
@@ -232,7 +236,7 @@ func TestTheSchemaReadsAliasesAsYorvoGateDoes(t *testing.T) {
 // marked (x-list: closed, its enum), and every open list marked (x-list: open, never an enum, so an
 // older schema doesn't refuse a newer value). Inputs' schemas stay closed.
 func TestTheOutputSchemasAreOpen(t *testing.T) {
-	for _, path := range []string{"../../schemas/yorvogate-scope-status.v1.schema.json", "../../schemas/yorvogate-log.v1.schema.json", "../../schemas/yorvogate-refusal.v1.schema.json", "../../schemas/yorvogate-readiness.v1.schema.json", "../../schemas/yorvogate-version.v1.schema.json", "../../schemas/yorvogate-approval.v1.schema.json"} {
+	for _, path := range []string{"../../schemas/yorvogate-scope-status.v1.schema.json", "../../schemas/yorvogate-log.v1.schema.json", "../../schemas/yorvogate-refusal.v1.schema.json", "../../schemas/yorvogate-readiness.v1.schema.json", "../../schemas/yorvogate-version.v1.schema.json", "../../schemas/yorvogate-approval.v1.schema.json", "../../schemas/yorvogate-webhook.v1.schema.json"} {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
