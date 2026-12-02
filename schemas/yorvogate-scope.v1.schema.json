@@ -37,6 +37,9 @@
     "builders": {"type": "array", "items": {"type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$"}},
     "subnets": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-fA-F:.]+/[0-9]{1,3}$"}},
     "egress": {"enum": ["none"]},
+    "expires": {"type": "string", "format": "date-time", "description": "When the scope ends (RFC 3339, with its zone). From then on, every request of it is refused, its streams end and its socket closes."},
+    "on_expiry": {"enum": ["refuse"], "description": "What happens at expiry: refuse (the default). Only with expires."},
     "certificates": {"type": "array", "maxItems": 8, "items": {"type": "object", "additionalProperties": false, "required": ["sha256"], "properties": {"sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}}}
-  }
+  },
+  "dependentRequired": {"on_expiry": ["expires"]}
 }

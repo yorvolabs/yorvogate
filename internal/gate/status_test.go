@@ -108,6 +108,11 @@ type statusAnswer struct {
 	Reason     string
 	Matched    *bool
 	Taken      []Taken
+	Expiry     *struct {
+		At       string
+		OnExpiry string `json:"on_expiry"`
+		Phase    string
+	}
 }
 
 var statusSchema = func() *jsonschema.Schema {
@@ -255,5 +260,34 @@ func TestScopeStatusIsATrustedListenersOnly(t *testing.T) {
 
 	if code, _ := send(t, trusted, "POST", "/_yorvogate/v1/scopes/jane?listener=sites", "", nil); code != http.StatusMethodNotAllowed {
 		t.Errorf("POST: %d", code)
+	}
+}
+
+// A scope that expires says when, and whether it has: active before, expired from the instant on.
+// Its state stays loaded (it keeps its claims); a scope that doesn't expire has no expiry.
+func TestScopeStatusSaysAScopesExpiry(t *testing.T) {
+	trusted, _, sites, _ := statusGate(t)
+	const path = "/_yorvogate/v1/scopes/jane?listener=sites"
+	expires := time.Now().Add(time.Hour).Truncate(time.Second)
+	at := expires.UTC().Format(time.RFC3339)
+
+	forever := writeAtomically(t, sites, "jane", janeFile("one"))
+	if code, a := status(t, trusted, path+"&sha256="+forever); code != 200 || a.Expiry != nil {
+		t.Errorf("no expiry: %d %+v", code, a)
+	}
+
+	// Its expiry as the file wrote it, in another zone
+	sum := writeAtomically(t, sites, "jane", strings.Replace(janeFile("one"), `"owner"`, `"expires": "`+expires.In(time.FixedZone("", 3600)).Format(time.RFC3339)+`", "owner"`, 1))
+
+	atExpiry(t, expires.Add(-time.Nanosecond))
+
+	if code, a := status(t, trusted, path+"&sha256="+sum); code != 200 || a.State != "loaded" || a.Expiry == nil || a.Expiry.At != at || a.Expiry.OnExpiry != "refuse" || a.Expiry.Phase != "active" {
+		t.Errorf("before: %d %+v %+v", code, a, a.Expiry)
+	}
+
+	atExpiry(t, expires)
+
+	if code, a := status(t, trusted, path); code != 200 || a.State != "loaded" || a.Expiry == nil || a.Expiry.Phase != "expired" {
+		t.Errorf("at its expiry: %d %+v %+v", code, a, a.Expiry)
 	}
 }

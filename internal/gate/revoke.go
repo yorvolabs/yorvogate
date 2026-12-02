@@ -92,16 +92,16 @@ func (s *streams) revoke(store *scope.Store, files *TLSFiles) map[string]int {
 	return ended
 }
 
-// current says whether the request is still allowed: its scope, as last loaded, valid and with the
-// token it was allowed with, or a client certificate the listener still admits (see admits). A
-// trusted listener's request has its client certificate alone.
+// current says whether the request is still allowed: its scope, as last loaded, valid, unexpired
+// and with the token it was allowed with, or a client certificate the listener still admits (see
+// admits). A trusted listener's request has its client certificate alone.
 func (st *stream) current(store *scope.Store, files *TLSFiles) bool {
 	if st.scope == "" {
 		return st.cert != nil && files.admits(*st.cert, nil)
 	}
 
 	now, err := store.Get(st.scope)
-	if err != nil {
+	if err != nil || now.Expired(clock()) {
 		return false
 	}
 
@@ -115,11 +115,11 @@ func (st *stream) current(store *scope.Store, files *TLSFiles) bool {
 // clock is the time streams' credentials expire by (a test sets it).
 var clock = time.Now
 
-// Revoke ends the requests being answered on a token or mTLS listener whose scope was removed, isn't
-// valid now, has a new token, or no longer pins the client certificate, or whose client certificate
-// expired or has a CA no longer the listener's: streams included. On a trusted mTLS listener, those
-// whose client certificate expired or whose CA went. Call it after each reload; socket listeners
-// do the same by closing the scope's socket.
+// Revoke ends the requests being answered on a token or mTLS listener whose scope was removed,
+// expired, isn't valid now, has a new token, or no longer pins the client certificate, or whose
+// client certificate expired or has a CA no longer the listener's: streams included. On a trusted
+// mTLS listener, those whose client certificate expired or whose CA went. Call it after each reload;
+// socket listeners do the same by closing the scope's socket.
 func (g *Gate) Revoke() {
 	if g.listener.SocketBound() || g.scopes == nil && !g.listener.MutualTLS() {
 		return

@@ -475,6 +475,12 @@ func (g *Gate) decided(r *http.Request, entry *slog.Logger) (*http.Request, *sco
 
 		entry = entry.With("scope", s.Name)
 
+		// From the instant it expires, a scope gets nothing: checked at each request, so one decided
+		// before the scan that ends its streams and closes its socket is refused too
+		if s.Expired(clock()) {
+			return nil, nil, refuse(http.StatusForbidden, CodeScopeExpired, nowhere, nothingAllowed, "scope %s expired at %s", s.Name, s.Expires().UTC().Format(time.RFC3339))
+		}
+
 		// One scope can't starve the others: its requests in flight, and its connections (limits.go)
 		if err := g.limited(r, s.Name); err != nil {
 			return nil, &scoped{scope: s}, err

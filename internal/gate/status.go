@@ -34,6 +34,16 @@ type scopeStatus struct {
 	Matched *bool `json:"matched,omitempty"`
 	// When it's loaded: the names under its prefixes another owner's objects have (taken.go)
 	Taken []Taken `json:"taken,omitempty"`
+	// When it's loaded and expires
+	Expiry *expiryStatus `json:"expiry,omitempty"`
+}
+
+// expiryStatus is when a scope expires, what happens then, and whether it has (phase: active, or
+// expired).
+type expiryStatus struct {
+	At       string `json:"at"`
+	OnExpiry string `json:"on_expiry"`
+	Phase    string `json:"phase"`
 }
 
 // own answers YorvoGate's own endpoints, which aren't Docker's: on a trusted listener only, as
@@ -159,10 +169,21 @@ func (g *Gate) own(w http.ResponseWriter, r *http.Request, entry *slog.Logger) {
 }
 
 func answerOf(s scope.Status, matched *bool) scopeStatus {
-	return scopeStatus{
+	answer := scopeStatus{
 		Version: 1, Generation: s.Generation, Listener: s.Listener, Scope: s.Scope,
 		FileSHA256: s.FileSHA256, State: s.State, Reason: s.Reason, Matched: matched,
 	}
+
+	if !s.Expires.IsZero() {
+		phase := "active"
+		if !clock().Before(s.Expires) {
+			phase = "expired"
+		}
+
+		answer.Expiry = &expiryStatus{At: s.Expires.UTC().Format(time.RFC3339), OnExpiry: s.OnExpiry, Phase: phase}
+	}
+
+	return answer
 }
 
 // taken lists a loaded scope's taken names on a listener.
