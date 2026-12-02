@@ -64,17 +64,9 @@ type webhooks struct {
 // PostTo has each new ask posted to its listener's webhook, if it has one, by the configuration in
 // effect (a reload changes where the next ask goes).
 func (a *Approvals) PostTo(live *Live) {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	// Straight to the receiver the configuration names: no proxy from the environment
-	transport.Proxy = nil
-
 	w := &webhooks{
-		client: &http.Client{
-			Transport: transport,
-			// A redirect isn't followed: its answer is the post's (a failure)
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
-		slots: make(chan struct{}, webhookSlots),
+		client: newWebhookClient(),
+		slots:  make(chan struct{}, webhookSlots),
 		target: func(listener string) *config.Webhook {
 			if l, ok := live.Load().Listener(listener); ok {
 				return l.Webhook()
@@ -90,6 +82,18 @@ func (a *Approvals) PostTo(live *Live) {
 	defer a.mu.Unlock()
 
 	a.posted = w.post
+}
+
+// newWebhookClient is the posts' client: straight to the receiver the configuration names, with no
+// proxy from the environment, and no redirect followed (its answer is the post's: a failure).
+func newWebhookClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+
+	return &http.Client{
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 // report tells how an ask's post went, as any change of an ask is told.

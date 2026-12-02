@@ -778,7 +778,7 @@ The optional `admin` listener answers an operator's monitoring, never Docker's A
 | `yorvogate_build_info` | gauge | `version`, `api_min`, `api_max` |
 | `yorvogate_config_reloads_total` | counter | `result` (`reloaded`, `refused`) |
 | `yorvogate_config_last_reload_success` | gauge | — (1 before any reload) |
-| `yorvogate_approvals_total` | counter | `listener`, `event` (`asked`, `shown`, `approved`, `denied`, `used`, `expired`, `too-many`): [asks for a person's approval](#asking-a-person) |
+| `yorvogate_approvals_total` | counter | `listener`, `event` (`asked`, `shown`, `approved`, `denied`, `used`, `expired`, `too-many`, `webhook-sent`, `webhook-failed`): [asks for a person's approval](#asking-a-person) |
 | `yorvogate_approvals_pending` | gauge | — : asks waiting for an answer, every listener's |
 | `yorvogate_config_info` | gauge | `sha256`: the configuration file in effect |
 | `go_goroutines`, `go_memstats_heap_alloc_bytes`, `go_memstats_sys_bytes`, `go_gc_heap_goal_bytes`, `go_gc_gomemlimit_bytes` | gauge | — : Go's runtime, as Prometheus's Go client names them (the heap's live objects, what the runtime has from the system, the next collection's goal, `GOMEMLIMIT`) |

@@ -333,6 +333,21 @@ func TestTheShortestKeySigns(t *testing.T) {
 	}
 }
 
+// The posts' client takes no proxy from the environment (which net/http reads once, so an end-to-end
+// test can't set it), and follows no redirect.
+func TestTheWebhookClientGoesStraightThere(t *testing.T) {
+	c := newWebhookClient()
+
+	transport, ok := c.Transport.(*http.Transport)
+	if !ok || transport.Proxy != nil {
+		t.Error("a proxy may be used")
+	}
+
+	if c.CheckRedirect == nil || c.CheckRedirect(nil, nil) != http.ErrUseLastResponse {
+		t.Error("redirects are followed")
+	}
+}
+
 // A post holds no secret of the request: no environment, command, entrypoint, labels or registry
 // credentials, and never the webhook's own secret.
 func TestAPostHoldsNoSecrets(t *testing.T) {
