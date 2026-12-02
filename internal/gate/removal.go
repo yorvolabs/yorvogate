@@ -94,9 +94,9 @@ func (r *Removals) set(x *removal, phase string, left int) {
 	r.next = make(chan struct{})
 }
 
-// StartRemovals starts a removal for each of the listener's expired scopes that asks for one and has none,
-// and forgets the ended removals of scopes the listener no longer has (their files were removed, or
-// refused).
+// StartRemovals starts a removal for each of the listener's expired scopes that asks for one and has
+// none. It forgets the ended removals of scopes the listener no longer has (their files were removed,
+// or refused), and the stopped ones that may go on again.
 func (g *Gate) StartRemovals() {
 	r := g.removals
 	if r == nil || g.scopes == nil {
@@ -116,7 +116,10 @@ func (g *Gate) StartRemovals() {
 			continue
 		}
 
+		// A stopped removal that may go on again starts again below, as a restart would start it
 		if _, err := g.scopes.Get(name); err != nil {
+			delete(r.runs, name)
+		} else if _, due := g.removable(name); due && x.phase == "stopped" {
 			delete(r.runs, name)
 		}
 	}

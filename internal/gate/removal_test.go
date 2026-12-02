@@ -669,3 +669,26 @@ func TestExpiryRemovalsAreEveryListenersOfAFolder(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+// A removal stopped because its file no longer asked for it runs again when the file asks again,
+// as a restart would run it.
+func TestAStoppedRemovalRunsAgain(t *testing.T) {
+	world := append(ag17World(), kept{Kind: "container", ID: "c-ag18", Name: "ag18-web", Labels: map[string]string{otherLabel: "ag18"}, Networks: []string{"ag17-net"}})
+	d := startRemovalDocker(t, world...)
+	expires := time.Now().Add(-time.Minute)
+	g, dir, _ := removalGate(t, d, true, ag17Scopes(expires))
+	waitPhase(t, g, "ag17", "retrying")
+
+	writeScope(t, dir, "ag17", agentScope("ag17", agentLabel, expires, "refuse", `, "builders": ["bk-ag17"]`))
+	scan(t, g)
+	waitPhase(t, g, "ag17", "stopped")
+
+	d.gone("ag18-web")
+	writeScope(t, dir, "ag17", ag17Scopes(expires)["ag17"])
+	scan(t, g)
+	waitPhase(t, g, "ag17", "removed")
+
+	if got := d.left("network"); len(got) != 0 {
+		t.Errorf("networks left: %v", got)
+	}
+}
