@@ -167,6 +167,9 @@ type Listener struct {
 	// AllowPrivilegedBuilders (scoped) accepts a scope's builder whatever its configuration,
 	// privileged included: the scope is then root on the host. Never for tenants.
 	AllowPrivilegedBuilders bool `yaml:"allow_privileged_builders"`
+	// ExpiryRemoval (scoped) lets its scope files ask for on_expiry: remove: at a scope's expiry,
+	// YorvoGate removes the scope's containers, networks and volumes. Off, such a file is refused.
+	ExpiryRemoval bool `yaml:"expiry_removal"`
 	// Pulls (scoped): the registries and platforms its scopes' pulls may reach.
 	Pulls Pulls `yaml:"pulls"`
 	// TLS (a TCP listener): its certificate and key, and with client_ca, the CA its clients'
@@ -463,6 +466,10 @@ func (c *Config) check() error {
 	}
 
 	for _, l := range c.Listeners {
+		if l.ExpiryRemoval && c.StateFile == "" {
+			return fmt.Errorf("listeners: %s: expiry_removal: only with state_file, where a removal's start is kept, so a restart can't bring a scope back halfway through it", l.Name)
+		}
+
 		if l.Asks() && (c.Admin == nil || !strings.HasPrefix(c.Admin.Address, "unix:///")) {
 			return fmt.Errorf("listeners: %s asks for approvals, which are answered on the admin listener's unix socket: admin.address must be unix:///…", l.Name)
 		}
@@ -565,6 +572,10 @@ func (l *Listener) check() error {
 
 	if l.Mode == Trusted && (!l.Containers.empty() || len(l.BuilderAppArmorProfiles) > 0 || l.AllowPrivilegedBuilders || !l.Pulls.empty()) {
 		return errors.New("containers, builder_apparmor_profiles, allow_privileged_builders and pulls: only a scoped listener has them")
+	}
+
+	if l.Mode == Trusted && l.ExpiryRemoval {
+		return errors.New("expiry_removal: only a scoped listener has it")
 	}
 
 	if l.Mode == Trusted && (l.Approvable != nil || l.Approvals != nil) {

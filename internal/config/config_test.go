@@ -372,3 +372,24 @@ func TestTheAdminListener(t *testing.T) {
 		t.Error("a socket_group on a TCP admin address")
 	}
 }
+
+// expiry_removal is a scoped listener's, and only with a state file, where the start of a removal is
+// kept across restarts.
+func TestExpiryRemoval(t *testing.T) {
+	head := "version: 1\nupstream: unix:///var/run/docker.sock\n"
+	scoped := "listeners:\n  - {name: agents, address: 'tcp://127.0.0.1:2376', mode: scoped, scopes: /etc/yorvogate/agents, expiry_removal: true}\n"
+
+	c, err := Parse([]byte(head + "state_file: /var/lib/yorvogate/state.json\n" + scoped))
+	if err != nil || !c.Listeners[0].ExpiryRemoval {
+		t.Fatalf("%v", err)
+	}
+
+	for _, bad := range []struct{ content, says string }{
+		{head + scoped, "expiry_removal: only with state_file"},
+		{head + "state_file: /var/lib/yorvogate/state.json\nlisteners:\n  - {name: server, address: 'tcp://127.0.0.1:2375', mode: trusted, allow: {system: read}, expiry_removal: true}\n", "expiry_removal: only a scoped listener has it"},
+	} {
+		if _, err := Parse([]byte(bad.content)); err == nil || !strings.Contains(err.Error(), bad.says) {
+			t.Errorf("%v, want %q", err, bad.says)
+		}
+	}
+}

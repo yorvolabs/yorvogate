@@ -286,6 +286,11 @@ func (s *Sockets) Scan() error {
 	return errors.Join(failed...)
 }
 
+// StartRemovals starts the removals due of the listener's expired scopes (see Gate.StartRemovals).
+func (s *Sockets) StartRemovals() {
+	s.gate.StartRemovals()
+}
+
 // serve opens a scope's socket.
 func (s *Sockets) serve(name string) error {
 	path := filepath.Join(s.dir, name+".sock")

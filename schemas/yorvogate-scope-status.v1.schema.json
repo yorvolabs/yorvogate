@@ -26,8 +26,9 @@
       "description": "Only when loaded, and only for a scope whose file has expires (added in 0.5).",
       "properties": {
         "at": {"type": "string", "format": "date-time", "description": "When the scope expires, in UTC."},
-        "on_expiry": {"type": "string", "x-list": "open", "examples": ["refuse"], "description": "What happens at expiry. Open: treat an unknown value as refuse."},
-        "phase": {"type": "string", "x-list": "open", "examples": ["active", "expired"], "description": "active: before its expiry. expired: from its expiry on, every request of it is refused and its socket is closed. Open: a later release may add phases."}
+        "on_expiry": {"type": "string", "x-list": "open", "examples": ["refuse", "remove"], "description": "What happens at expiry: refuse, or remove (its containers, networks and volumes are removed too). Open: treat an unknown value as refuse."},
+        "phase": {"type": "string", "x-list": "open", "examples": ["active", "expired", "removing", "retrying", "removed", "stopped"], "description": "active: before its expiry. expired: from its expiry on, every request of it is refused and its socket is closed (with remove, its removal waits for its requests in flight). removing: its objects are being removed. retrying: something was left, and is tried again. removed: nothing of it is left. stopped: its listener no longer allows removal. Open: a later release may add phases."},
+        "left": {"type": "integer", "minimum": 0, "description": "While removing or retrying: how many of its objects were left after the last pass."}
       }
     },
     "taken": {

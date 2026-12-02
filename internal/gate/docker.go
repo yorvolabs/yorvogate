@@ -15,7 +15,8 @@ import (
 )
 
 // Docker is what YorvoGate asks Docker itself, to decide: who owns an object a request names. It
-// only reads, and only what the decision needs.
+// only reads, and only what the decision needs, but for one thing: removing an expired scope's
+// objects, where its file asks for it and its listener allows it (removal.go).
 type Docker struct {
 	client *http.Client
 	host   hostPlatform
@@ -206,4 +207,124 @@ func (d *Docker) fetch(ctx context.Context, version, path string, into any) (boo
 	}
 
 	return true, nil
+}
+
+// listed is an object a removal lists: its ID (a volume's name), its name and its labels.
+type listed struct {
+	ID     string
+	Name   string
+	Labels map[string]string
+}
+
+// labeled lists the containers (all of them, stopped included), networks or volumes that carry a
+// label, as Docker filters them.
+func (d *Docker) labeled(ctx context.Context, version, kind, key, value string) ([]listed, error) {
+	filter, err := json.Marshal(map[string][]string{"label": {key + "=" + value}})
+	if err != nil {
+		return nil, err
+	}
+
+	query := "filters=" + url.QueryEscape(string(filter))
+
+	var found []listed
+
+	switch kind {
+	case "container":
+		var answer []struct {
+			ID     string `json:"Id"`
+			Names  []string
+			Labels map[string]string
+		}
+		if _, err := d.fetch(ctx, version, "/containers/json?all=1&"+query, &answer); err != nil {
+			return nil, err
+		}
+
+		for _, c := range answer {
+			name := ""
+			if len(c.Names) > 0 {
+				name = strings.TrimPrefix(c.Names[0], "/")
+			}
+
+			found = append(found, listed{ID: c.ID, Name: name, Labels: c.Labels})
+		}
+	case "network":
+		var answer []struct {
+			ID     string `json:"Id"`
+			Name   string
+			Labels map[string]string
+		}
+		if _, err := d.fetch(ctx, version, "/networks?"+query, &answer); err != nil {
+			return nil, err
+		}
+
+		for _, n := range answer {
+			found = append(found, listed{ID: n.ID, Name: n.Name, Labels: n.Labels})
+		}
+	case "volume":
+		var answer struct {
+			Volumes []struct {
+				Name   string
+				Labels map[string]string
+			}
+		}
+		if _, err := d.fetch(ctx, version, "/volumes?"+query, &answer); err != nil {
+			return nil, err
+		}
+
+		for _, v := range answer.Volumes {
+			found = append(found, listed{ID: v.Name, Name: v.Name, Labels: v.Labels})
+		}
+	default:
+		return nil, fmt.Errorf("no such kind: %s", kind)
+	}
+
+	return found, nil
+}
+
+// remove removes a container (stopped first, as docker stop does, then removed with its anonymous
+// volumes), a network or a volume, by its ID. One already gone is removed.
+func (d *Docker) remove(ctx context.Context, version, kind, id string) error {
+	switch kind {
+	case "container":
+		if err := d.send(ctx, version, http.MethodPost, "/containers/"+url.PathEscape(id)+"/stop?t=10"); err != nil {
+			return err
+		}
+
+		return d.send(ctx, version, http.MethodDelete, "/containers/"+url.PathEscape(id)+"?v=1&force=1")
+	case "network":
+		return d.send(ctx, version, http.MethodDelete, "/networks/"+url.PathEscape(id))
+	case "volume":
+		return d.send(ctx, version, http.MethodDelete, "/volumes/"+url.PathEscape(id))
+	}
+
+	return fmt.Errorf("no such kind: %s", kind)
+}
+
+// send asks Docker to change something: fine when it's done, was already (304), or the object is
+// gone (404); otherwise Docker's own message.
+func (d *Docker) send(ctx context.Context, version, method, path string) error {
+	req, err := http.NewRequestWithContext(ctx, method, "http://docker/v"+version+path, nil)
+	if err != nil {
+		return err
+	}
+
+	req.Header.Set("User-Agent", "yorvogate")
+
+	res, err := d.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("asking Docker: %w", err)
+	}
+	defer res.Body.Close()
+
+	if res.StatusCode/100 == 2 || res.StatusCode == http.StatusNotModified || res.StatusCode == http.StatusNotFound {
+		return nil
+	}
+
+	var answer struct {
+		Message string `json:"message"`
+	}
+
+	_ = json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&answer)
+
+	return fmt.Errorf("asking Docker: %s: %s", res.Status, answer.Message)
 }

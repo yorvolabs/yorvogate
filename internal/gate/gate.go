@@ -67,6 +67,8 @@ type Gate struct {
 	metrics *Metrics
 	// The process's asks, when the listener may ask a person (ask.go)
 	approvals *Approvals
+	// Removals of expired scopes' objects (nil: none)
+	removals *Removals
 }
 
 // UseMetrics counts the listener's decisions in the process's metrics.
@@ -88,6 +90,29 @@ func (g *Gate) endpointOf(r *http.Request, decision *scoped) string {
 	return "unknown"
 }
 
+// ExpiryRemovals tells, by scoped listener, whether its scope files may ask for on_expiry: remove:
+// only where every listener serving its folder allows it (expiry_removal), as a scope is one on
+// each.
+func ExpiryRemovals(c *config.Config) map[string]bool {
+	off := map[string]bool{}
+
+	for _, l := range c.Listeners {
+		if l.Mode == config.Scoped && !l.ExpiryRemoval {
+			off[l.Scopes] = true
+		}
+	}
+
+	allowed := map[string]bool{}
+
+	for _, l := range c.Listeners {
+		if l.Mode == config.Scoped {
+			allowed[l.Name] = !off[l.Scopes]
+		}
+	}
+
+	return allowed
+}
+
 // Registry holds the scopes of every scoped listener of a configuration: they share one Docker, so
 // their claims are decided together. Reload it before serving, and on each scan.
 func Registry(c *config.Config) *scope.Registry {
@@ -107,11 +132,13 @@ func Registry(c *config.Config) *scope.Registry {
 		peersRequired[l.Scopes] = peersRequired[l.Scopes] || l.RequirePeerUIDs
 	}
 
+	removals := ExpiryRemovals(c)
+
 	for _, l := range c.Listeners {
 		if l.Mode == config.Scoped {
 			folders = append(folders, scope.Folder{
 				Listener: l.Name, Dir: l.Scopes, Tokenless: l.SocketBound() || l.MutualTLS(), Certificates: certified[l.Scopes],
-				PeerUIDs: !peerless[l.Scopes], RequirePeerUIDs: peersRequired[l.Scopes],
+				PeerUIDs: !peerless[l.Scopes], RequirePeerUIDs: peersRequired[l.Scopes], ExpiryRemoval: removals[l.Name],
 			})
 		}
 	}

@@ -24,13 +24,16 @@ ana() { direct exec ygca-agent-ana "$@"; }
 bob() { env -u DOCKER_HOST -u DOCKER_CONFIG docker -H "unix://$sockets/ygca-bob.sock" "$@"; }
 # Agent eve, kept off the internet (egress: none), straight through its socket
 eve() { env -u DOCKER_HOST -u DOCKER_CONFIG docker -H "unix://$sockets/ygca-eve.sock" "$@"; }
+# Agent tmp, short-lived (expires, on_expiry: remove), straight through its socket
+tmp() { env -u DOCKER_HOST -u DOCKER_CONFIG docker -H "unix://$sockets/ygca-tmp.sock" "$@"; }
 
 cleanup() {
-	for agent in ygca-ana ygca-bob ygca-eve; do
+	for agent in ygca-ana ygca-bob ygca-eve ygca-tmp; do
 		direct ps -aq --filter "label=$label=$agent" | xargs -r docker rm -f >/dev/null 2>&1
 		direct network ls -q --filter "label=$label=$agent" | xargs -r docker network rm >/dev/null 2>&1
 	done
-	direct rm -f ygca-agent-ana ygca-agent-nogroup ygca-proxy >/dev/null 2>&1
+	direct rm -f ygca-agent-ana ygca-agent-nogroup ygca-proxy ygca-orchestrator-db >/dev/null 2>&1
+	direct volume ls -q --filter "label=$label=ygca-tmp" | xargs -r docker volume rm -f >/dev/null 2>&1
 	direct network rm ygca-egress ygca-out >/dev/null 2>&1
 	sandbox_stop
 }
@@ -47,8 +50,10 @@ sandbox_scope "$dir" ygca-eve "$(printf '{"version": 1, "owner": {"label": "%s",
 # Asking a person (docs/configuration.md#asking-a-person): NET_ADMIN and NET_RAW may be approved on the
 # admin listener's socket; nothing is held, so an ask is answered at once
 sandbox_listener='    approvable: {capabilities: [NET_ADMIN, NET_RAW]}
-    approvals: {hold: 0s}'
-sandbox_config="admin: {address: \"unix://$dir/admin.sock\"}"
+    approvals: {hold: 0s}
+    expiry_removal: true'
+sandbox_config="admin: {address: \"unix://$dir/admin.sock\"}
+state_file: $dir/state.json"
 approvals() { ${YORVOGATE:-/yorvogate/yorvogate} approvals --config "$dir/yorvogate.yaml" "$@"; }
 # ask_id COMMAND…: the id of the ask its refusal names
 ask_id() { "$@" 2>&1 | sed -n 's/.*needs a person.s approval (ask \([a-z2-7]\{26\}\)).*/\1/p' | head -1; }
@@ -138,6 +143,27 @@ works "the operator denies one" approvals deny "$raw"
 refused "a denied request stays denied" "a person denied this request" bob run --rm --name ygca-bob-raw --label "$label=ygca-bob" --network none --cap-add NET_RAW alpine:3.22 true
 if output=$(bob run --rm --name ygca-bob-x --label "$label=ygca-bob" --network none --cap-add NET_ADMIN --privileged alpine:3.22 true 2>&1); then ko "NET_ADMIN with --privileged: refused, not asked (it was allowed)" "$output"; elif printf '%s' "$output" | grep -q "yorvogate: .*rivileged" && ! printf '%s' "$output" | grep -q "approval"; then ok "NET_ADMIN with --privileged: refused, not asked"; else ko "NET_ADMIN with --privileged: refused, not asked" "$output"; fi
 refused "SYS_ADMIN: refused, never asked" "adding the capability CAP_SYS_ADMIN isn't allowed" bob run --rm --name ygca-bob-x --label "$label=ygca-bob" --network none --cap-add SYS_ADMIN alpine:3.22 true
+
+say "== A short-lived agent: at its expiry, its own objects are removed, and nothing else"
+# Its file says it ends in 15 seconds, and asks for its objects removed then (docs/configuration.md#removal-at-expiry)
+expires=$(date -u -d "@$(($(date +%s) + 15))" +%Y-%m-%dT%H:%M:%SZ)
+sandbox_scope "$dir" ygca-tmp "$(printf '{"version": 1, "owner": {"label": "%s", "value": "ygca-tmp"}, "prefixes": ["ygca-tmp-", "ygca-tmp_"], "expires": "%s", "on_expiry": "remove"}' "$label" "$expires")"
+for _ in $(seq 20); do [ -S "$sockets/ygca-tmp.sock" ] && break; sleep 0.25; done
+works "tmp: a network of its own" tmp network create --label "$label=ygca-tmp" --label "$yorvolabs_label" ygca-tmp-net
+works "tmp: a volume of its own" tmp volume create --label "$label=ygca-tmp" --label "$yorvolabs_label" ygca-tmp-data
+works "tmp: a container with both, and an anonymous volume" tmp run -d --name ygca-tmp-web --label "$label=ygca-tmp" --label "$yorvolabs_label" --network ygca-tmp-net -v ygca-tmp-data:/data -v /scratch alpine:3.22 sleep 600
+anonymous=$(direct inspect -f '{{range .Mounts}}{{if eq .Destination "/scratch"}}{{.Name}}{{end}}{{end}}' ygca-tmp-web 2>/dev/null)
+# The orchestrator's, through the trusted side: tmp's label, another name. Not tmp's to remove.
+direct run -d --label "$yorvolabs_label" --label "$label=ygca-tmp" --name ygca-orchestrator-db --network none alpine:3.22 sleep 600 >/dev/null
+for _ in $(seq 120); do grep -q '"msg":"scope removed".*"scope":"ygca-tmp"' "$dir/yorvogate.log" && break; sleep 0.5; done
+if grep -q '"msg":"scope removed".*"scope":"ygca-tmp".*"containers":1,"networks":1,"volumes":1' "$dir/yorvogate.log"; then ok "tmp: removed at its expiry (1 container, 1 network, 1 volume)"; else ko "tmp: removed at its expiry" "$(grep ygca-tmp "$dir/yorvogate.log" | tail -5)"; fi
+if direct inspect ygca-tmp-web >/dev/null 2>&1; then ko "tmp: its container is gone"; else ok "tmp: its container is gone"; fi
+if direct network inspect ygca-tmp-net >/dev/null 2>&1; then ko "tmp: its network is gone"; else ok "tmp: its network is gone"; fi
+if direct volume inspect ygca-tmp-data >/dev/null 2>&1; then ko "tmp: its volume is gone"; else ok "tmp: its volume is gone"; fi
+if [ -n "$anonymous" ] && ! direct volume inspect "$anonymous" >/dev/null 2>&1; then ok "tmp: its anonymous volume is gone"; else ko "tmp: its anonymous volume is gone" "$anonymous"; fi
+if [ ! -e "$sockets/ygca-tmp.sock" ]; then ok "tmp: its socket is closed"; else ko "tmp: its socket is closed"; fi
+if [ "$(direct inspect -f '{{.State.Running}}' ygca-orchestrator-db 2>&1)" = true ]; then ok "tmp: the orchestrator's object with its label stays"; else ko "tmp: the orchestrator's object with its label stays" "$(direct ps -a --filter name=ygca-orchestrator 2>&1)"; fi
+if [ "$(direct inspect -f '{{.State.Running}}' ygca-ana-web 2>&1)" = true ] && [ "$(direct inspect -f '{{.State.Running}}' ygca-bob-admin 2>&1)" = true ]; then ok "tmp: the other agents' containers run on"; else ko "tmp: the other agents' containers run on" "$(direct ps -a --filter name=ygca- 2>&1)"; fi
 
 keep_log "$dir/yorvogate.log" agents
 say "$passed passed, $failed failed"

@@ -78,6 +78,7 @@ var listenerKeys = map[string]keyClass{
 	"containers":                reloadable,
 	"builder_apparmor_profiles": reloadable,
 	"allow_privileged_builders": reloadable,
+	"expiry_removal":            reloadable,
 	"pulls":                     reloadable,
 	"clients":                   reloadable,
 	"limits":                    reloadable,

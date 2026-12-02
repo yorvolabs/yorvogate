@@ -38,12 +38,14 @@ type scopeStatus struct {
 	Expiry *expiryStatus `json:"expiry,omitempty"`
 }
 
-// expiryStatus is when a scope expires, what happens then, and whether it has (phase: active, or
-// expired).
+// expiryStatus is when a scope expires, what happens then, and where it is (phase: active,
+// expired, and with on_expiry: remove, removing, retrying, removed or stopped).
 type expiryStatus struct {
 	At       string `json:"at"`
 	OnExpiry string `json:"on_expiry"`
 	Phase    string `json:"phase"`
+	// What a removal's last pass left, while it's removing or retrying
+	Left *int `json:"left,omitempty"`
 }
 
 // own answers YorvoGate's own endpoints, which aren't Docker's: on a trusted listener only, as
@@ -77,8 +79,8 @@ func (g *Gate) own(w http.ResponseWriter, r *http.Request, entry *slog.Logger) {
 
 	query := r.URL.Query()
 	for key, values := range query {
-		if (key != "listener" && key != "sha256" && key != "absent") || len(values) > 1 {
-			answer(w, http.StatusBadRequest, "the parameters are listener, and sha256 or absent, each once")
+		if (key != "listener" && key != "sha256" && key != "absent" && key != "phase") || len(values) > 1 {
+			answer(w, http.StatusBadRequest, "the parameters are listener, sha256 or absent, and phase, each once")
 
 			return
 		}
@@ -102,12 +104,25 @@ func (g *Gate) own(w http.ResponseWriter, r *http.Request, entry *slog.Logger) {
 		return
 	}
 
-	matches := func(state string, digest string) bool {
-		if absent {
-			return state == "unknown"
+	phase := query.Get("phase")
+	if query.Has("phase") && !validPhase.MatchString(phase) {
+		answer(w, http.StatusBadRequest, "phase is an expiry's phase (active, expired, removing, retrying, removed, stopped)")
+
+		return
+	}
+
+	matches := func(s scope.Status) bool {
+		switch {
+		case absent && s.State != "unknown",
+			want != "" && s.FileSHA256 != want:
+			return false
+		case phase != "":
+			now, _ := g.phaseOf(s)
+
+			return now == phase
 		}
 
-		return digest == want
+		return true
 	}
 
 	status, next, ok := g.registry.Status(listener, m[1])
@@ -119,21 +134,31 @@ func (g *Gate) own(w http.ResponseWriter, r *http.Request, entry *slog.Logger) {
 
 	code, waited := http.StatusOK, (*bool)(nil)
 
-	if want != "" || absent {
+	if want != "" || absent || phase != "" {
 		// A scan now, rather than at the next tick: the orchestrator just wrote (or removed) the file.
 		g.registry.RequestReload()
 
 		timeout := time.NewTimer(statusWait)
 		defer timeout.Stop()
 
-		matched := matches(status.State, status.FileSHA256)
+		// A phase changes with the time (active, then expired) and with a removal's progress
+		tick := time.NewTicker(100 * time.Millisecond)
+		defer tick.Stop()
+
+		_, _, removed, _ := g.removals.Progress(m[1])
+		matched := matches(status)
 
 	wait:
 		for !matched {
 			select {
 			case <-next:
 				status, next, _ = g.registry.Status(listener, m[1])
-				matched = matches(status.State, status.FileSHA256)
+				matched = matches(status)
+			case <-removed:
+				_, _, removed, _ = g.removals.Progress(m[1])
+				matched = matches(status)
+			case <-tick.C:
+				matched = matches(status)
 			case <-timeout.C:
 				code = http.StatusRequestTimeout
 
@@ -146,7 +171,7 @@ func (g *Gate) own(w http.ResponseWriter, r *http.Request, entry *slog.Logger) {
 		waited = &matched
 	}
 
-	answered := answerOf(status, waited)
+	answered := g.answerOf(status, waited)
 
 	// A loaded scope's taken names, as Docker has them now: listing them fails closed, as an answer
 	// without them would say there are none.
@@ -168,22 +193,42 @@ func (g *Gate) own(w http.ResponseWriter, r *http.Request, entry *slog.Logger) {
 	_ = json.NewEncoder(w).Encode(answered)
 }
 
-func answerOf(s scope.Status, matched *bool) scopeStatus {
+func (g *Gate) answerOf(s scope.Status, matched *bool) scopeStatus {
 	answer := scopeStatus{
 		Version: 1, Generation: s.Generation, Listener: s.Listener, Scope: s.Scope,
 		FileSHA256: s.FileSHA256, State: s.State, Reason: s.Reason, Matched: matched,
 	}
 
-	if !s.Expires.IsZero() {
-		phase := "active"
-		if !clock().Before(s.Expires) {
-			phase = "expired"
-		}
-
+	if phase, left := g.phaseOf(s); phase != "" {
 		answer.Expiry = &expiryStatus{At: s.Expires.UTC().Format(time.RFC3339), OnExpiry: s.OnExpiry, Phase: phase}
+		if phase == "removing" || phase == "retrying" {
+			answer.Expiry.Left = &left
+		}
 	}
 
 	return answer
+}
+
+// validPhase is an expiry's phase, as the status gives it.
+var validPhase = regexp.MustCompile(`^(active|expired|removing|retrying|removed|stopped)$`)
+
+// phaseOf is a loaded scope's expiry phase ("" when it doesn't expire): active before its expiry,
+// expired from it on, then its removal's phase where there is one; and what the removal's last pass
+// left.
+func (g *Gate) phaseOf(s scope.Status) (string, int) {
+	if s.State != "loaded" || s.Expires.IsZero() && !s.Removing {
+		return "", 0
+	}
+
+	if phase, left, _, ok := g.removals.Progress(s.Scope); ok {
+		return phase, left
+	}
+
+	if s.Removing || !clock().Before(s.Expires) {
+		return "expired", 0
+	}
+
+	return "active", 0
 }
 
 // taken lists a loaded scope's taken names on a listener.

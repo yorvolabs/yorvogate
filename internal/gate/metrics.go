@@ -96,6 +96,7 @@ var metricHelp = map[string]string{
 	"yorvogate_limit_log_dropped_total":    "refused log lines of scopes past their limits dropped by the per-scope and global limits.",
 	"yorvogate_config_reloads_total":       "Reloads of the configuration (SIGHUP), by result: reloaded or refused.",
 	"yorvogate_config_last_reload_success": "Whether the last reload of the configuration was taken (1 before any).",
+	"yorvogate_expiry_removals_total":      "Objects of expired scopes removed (on_expiry: remove), by kind (container, network, volume) and result: removed or failed.",
 	"yorvogate_approvals_total":            "Changes of asks for a person's approval, by listener and event: asked, shown, approved, denied, used, expired, too-many, webhook-sent, webhook-failed.",
 }
 

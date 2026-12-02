@@ -9,10 +9,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
-// stateVersion is the state file's format.
-const stateVersion = 1
+// stateVersion is the state file's format: 2 keeps the scopes whose removal has started.
+const stateVersion = 2
 
 // state is the state file: each scope's last accepted claims. It only ever keeps claims out of
 // other scopes' reach. A scope acts on its own file alone, so a stale or edited state file can
@@ -21,30 +22,32 @@ const stateVersion = 1
 type state struct {
 	Version int               `json:"version"`
 	Scopes  map[string]claims `json:"scopes"`
+	// Removing is when each scope's removal started (RFC 3339): it stays expired until its file goes.
+	Removing map[string]string `json:"removing,omitempty"`
 }
 
-// readState reads the held claims. No file is no claims; a file that can't be trusted is no
-// claims too, and the error says why.
-func readState(path string) (map[string]claims, error) {
-	held := map[string]claims{}
+// readState reads the held claims, and the removals started. No file is none; a file that can't be
+// trusted is none too, and the error says why.
+func readState(path string) (map[string]claims, map[string]time.Time, error) {
+	held, removing := map[string]claims{}, map[string]time.Time{}
 	if path == "" {
-		return held, nil
+		return held, removing, nil
 	}
 
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return held, nil
+		return held, removing, nil
 	} else if err != nil {
-		return held, fmt.Errorf("state file %s: %w", path, err)
+		return held, removing, fmt.Errorf("state file %s: %w", path, err)
 	}
 
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 {
-		return held, fmt.Errorf("state file %s: must be a plain file, writable by its owner only; nothing it holds is kept", path)
+		return held, removing, fmt.Errorf("state file %s: must be a plain file, writable by its owner only; nothing it holds is kept", path)
 	}
 
 	content, err := os.ReadFile(path)
 	if err != nil {
-		return held, fmt.Errorf("state file %s: %w", path, err)
+		return held, removing, fmt.Errorf("state file %s: %w", path, err)
 	}
 
 	decoder := json.NewDecoder(bytes.NewReader(content))
@@ -52,14 +55,25 @@ func readState(path string) (map[string]claims, error) {
 
 	var s state
 	if err := decoder.Decode(&s); err != nil {
-		return held, fmt.Errorf("state file %s: %w; nothing it holds is kept", path, err)
+		return held, removing, fmt.Errorf("state file %s: %w; nothing it holds is kept", path, err)
 	}
 
 	if s.Version != stateVersion {
-		return held, fmt.Errorf("state file %s: version %d isn't one this build reads (%d); nothing it holds is kept", path, s.Version, stateVersion)
+		return held, removing, fmt.Errorf("state file %s: version %d isn't one this build reads (%d); nothing it holds is kept", path, s.Version, stateVersion)
 	}
 
 	var bad []string
+
+	for name, at := range s.Removing {
+		started, err := time.Parse(time.RFC3339, at)
+		if !validName.MatchString(name) || err != nil {
+			bad = append(bad, name)
+
+			continue
+		}
+
+		removing[name] = started
+	}
 
 	for name, c := range s.Scopes {
 		if !validName.MatchString(name) || !c.valid() {
@@ -75,10 +89,10 @@ func readState(path string) (map[string]claims, error) {
 	if len(bad) > 0 {
 		sort.Strings(bad)
 
-		return held, fmt.Errorf("state file %s: records not valid, not kept: %q", path, bad)
+		return held, removing, fmt.Errorf("state file %s: records not valid, not kept: %q", path, bad)
 	}
 
-	return held, nil
+	return held, removing, nil
 }
 
 func (c claims) valid() bool {
@@ -116,8 +130,13 @@ func (c claims) valid() bool {
 
 // writeState replaces the state file at once (a new file renamed over it), readable by its owner
 // only.
-func writeState(path string, held map[string]claims) error {
-	content, err := json.MarshalIndent(state{Version: stateVersion, Scopes: held}, "", "  ")
+func writeState(path string, held map[string]claims, removing map[string]time.Time) error {
+	started := make(map[string]string, len(removing))
+	for name, at := range removing {
+		started[name] = at.UTC().Format(time.RFC3339)
+	}
+
+	content, err := json.MarshalIndent(state{Version: stateVersion, Scopes: held, Removing: started}, "", "  ")
 	if err != nil {
 		return err
 	}
