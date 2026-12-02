@@ -69,6 +69,8 @@ type Approvals struct {
 	now   func() time.Time
 	// Told of each change of an ask (logged and counted)
 	changed func(a ask, event string, fields ...any)
+	// Told of each new ask, under the lock: it mustn't wait (a webhook's post, in the background)
+	posted func(a ask)
 	// The keys' secret: random, made at start and never written, so a key (logged, and shown on
 	// the admin socket) can't be recomputed from what's guessable of a request, its registry
 	// credentials included
@@ -148,6 +150,10 @@ func (a *Approvals) asked(listener, scope, endpoint, key, policy string, effects
 	}
 	a.byID[x.ID], a.byKey[key] = x, x
 	a.changed(*x, "asked")
+
+	if a.posted != nil {
+		a.posted(*x)
+	}
 
 	return *x, nil
 }

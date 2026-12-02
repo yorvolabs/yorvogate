@@ -247,6 +247,24 @@ func TestServeRefusesABadConfiguration(t *testing.T) {
 	}
 }
 
+// A webhook key that can't be read stops serve before anything opens, naming it.
+func TestServeRefusesAnUnreadableWebhookKey(t *testing.T) {
+	dir := t.TempDir()
+	scopes := filepath.Join(dir, "scopes")
+	_ = os.Mkdir(scopes, 0o700)
+	configFile := filepath.Join(dir, "yorvogate.yaml")
+	_ = os.WriteFile(configFile, []byte("version: 1\nupstream: unix://"+dir+"/docker.sock\nadmin: {address: 'unix://"+dir+"/admin.sock'}\nlisteners:\n  - {name: sandbox, address: 'unix://"+dir+"/sandbox.sock', mode: scoped, scopes: "+scopes+", approvable: {capabilities: [NET_ADMIN]}, approvals: {webhook: {url: 'https://approvals.example/', secret_file: "+dir+"/no.key}}}\n"), 0o600)
+
+	err := serve(context.Background(), configFile, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err == nil || !strings.Contains(err.Error(), "approvals.webhook.secret_file") {
+		t.Fatalf("started, or not for its key: %v", err)
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, "sandbox.sock")); err == nil {
+		t.Error("a listener opened")
+	}
+}
+
 // A socket-bound listener: a socket for each scope at start, one for a scope added when SIGHUP
 // comes (not waiting for the next scan), and none left once it stops.
 func TestServeScopeSockets(t *testing.T) {
@@ -692,5 +710,35 @@ func TestServeAdmin(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("it didn't stop")
+	}
+}
+
+// check reads a webhook's key as a post would: one it can't read, or too short to sign with, is
+// refused, naming the listener.
+func TestCheckReadsAWebhooksKey(t *testing.T) {
+	dir := t.TempDir()
+	scopes := filepath.Join(dir, "scopes")
+	_ = os.Mkdir(scopes, 0o700)
+	key := filepath.Join(dir, "webhook.key")
+	configFile := filepath.Join(dir, "yorvogate.yaml")
+	_ = os.WriteFile(configFile, []byte("version: 1\nupstream: unix:///var/run/docker.sock\nadmin: {address: 'unix://"+dir+"/admin.sock'}\nlisteners:\n  - {name: sandbox, address: 'tcp://127.0.0.1:2376', mode: scoped, scopes: "+scopes+", approvable: {capabilities: [NET_ADMIN]}, approvals: {webhook: {url: 'https://approvals.example/', secret_file: "+key+"}}}\n"), 0o600)
+
+	for name, c := range map[string]struct {
+		key  *string
+		code int
+	}{
+		"none":   {nil, 1},
+		"short":  {new("short\n"), 1},
+		"enough": {new(strings.Repeat("k", 32) + "\n"), 0},
+	} {
+		_ = os.Remove(key)
+		if c.key != nil {
+			_ = os.WriteFile(key, []byte(*c.key), 0o600)
+		}
+
+		var out, errs bytes.Buffer
+		if code := run([]string{"check", "--config", configFile}, &out, &errs); code != c.code || c.code == 1 && !strings.Contains(errs.String(), "listener sandbox: approvals.webhook.secret_file") {
+			t.Errorf("%s: %d %q %q", name, code, out.String(), errs.String())
+		}
 	}
 }

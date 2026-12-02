@@ -364,6 +364,9 @@ listeners:
       hold: 30s                     # how long a request waits for an answer (0s to 60s; 30s by default)
       lifetime: 10m                 # how long an ask, and then its approval, lasts (1m to 1h; 10m by default)
       pending: 4                    # a scope's asks waiting at once (1 to 16; 4 by default)
+      webhook:                      # optional: where each new ask is posted, signed
+        url: https://approvals.example.internal/yorvogate
+        secret_file: /etc/yorvogate/webhook.key
 admin:
   address: unix:///run/yorvogate/admin.sock   # approvals need the admin listener on a unix socket
   socket_group: approvers                      # who may approve: whoever may connect to it
@@ -396,7 +399,7 @@ Only a container's create and update, and a pull, are ever asked. Everything els
 - an approval runs only that request. Another body byte, query parameter, path, scope or listener is another ask;
 - **it runs once.** It's used as the request is forwarded, before Docker answers. If Docker then fails, a new approval is needed;
 - a request approved while it waits is decided again before it runs, and runs only if it would forward exactly what was approved. Docker's state can change in the meantime (a network removed, a name taken): then it's asked again;
-- a [reload](#reloading-the-configuration) that changes a listener's policy (its `containers`, `pulls`, `approvable` or `approvals`) expires the listener's asks and approvals. A restart forgets them all: they're kept in memory only, and never in the state file.
+- a [reload](#reloading-the-configuration) that changes a listener's policy (its `containers`, `pulls`, `approvable`, or `approvals` other than its `webhook`) expires the listener's asks and approvals. A restart forgets them all: they're kept in memory only, and never in the state file.
 
 **What a person sees: the request's effects, never its command.** An ask says what the request asks beyond the policy, decoded from Docker's own types, and the rest of what it does:
 
@@ -418,11 +421,28 @@ yorvogate approvals show 4zq…                   # one, with its effects
 yorvogate approvals approve 4zq… --by "Ana"     # or deny
 ```
 
+**Told of an ask: the webhook (optional).** With `approvals.webhook`, each new ask is posted to its `url` as it's made, so a person needn't watch `approvals list`. The post only tells: the answer to it is ignored, and an ask is answered on the admin socket alone. A post that fails, or never comes, changes nothing but who hears of the ask: its request is refused when its hold ends, as without a webhook.
+
+```
+POST /yorvogate HTTP/1.1
+Content-Type: application/json
+User-Agent: yorvogate/<version>
+X-YorvoGate-Signature: sha256=5d0e…
+
+{"webhook_version": 1, "event": "asked", "sent": "2026-12-04T10:10:00.123456Z", "approval": {"approval_version": 1, "id": "4zq…", …}}
+```
+
+- `approval` is the ask as the admin socket shows it, so it never holds an environment, a command, an entrypoint, labels or registry credentials. The format is [`yorvogate-webhook.v1.schema.json`](../schemas/yorvogate-webhook.v1.schema.json), open for additions: ignore fields and `event`s you don't know.
+- **Signed.** `X-YorvoGate-Signature` is `sha256=` and the hex HMAC-SHA256 of the body's bytes under the key in `secret_file`: the file's content without trailing white space, at least 32 bytes (`openssl rand -hex 32 > webhook.key`). Check it on the bytes received, before parsing them, and compare in constant time. `sent` is inside what's signed: refuse a post sent more than a few minutes ago, and one whose `approval.id` you've had already, so a post recorded on the way can't be shown again. The key is read at each post, so it can be changed without a reload; `check`, a start and a reload refuse a configuration whose key can't be read.
+- **Where:** `url` is `https`, or `http` to a loopback address (`127.0.0.1`, `[::1]`) for a relay on the host. Never a user or password in it (it's logged): the key is how a receiver knows the post is YorvoGate's. Proxies from the environment aren't used.
+- **Bounded:** one try, 5 seconds for the whole post, its answer included; a redirect isn't followed (it's a failure); at most 8 posts at once, every listener's together, and an ask beyond them isn't posted; at most 4 KiB of the answer is read.
+- A webhook is no part of the policy: changing it in a reload keeps the listener's asks and approvals.
+
 With `--json`, the command prints what the socket answers. The socket's endpoints are `GET /approvals`, `GET /approvals/<id>` and `POST /approvals/<id>` with `{"decision": "approve" or "deny", "by": "<who>"}`. The user who answered, as the kernel names the socket's peer (`peer_uid`), is who decided. `by` (at most 128 characters) is a note beside it, never checked.
 
-**Logged:** each ask's events are `approval` lines, with `event` (`asked`, `shown`, `approved`, `denied`, `used`, `expired`, `too-many`), `listener`, `scope`, `endpoint`, `approval_id` and `approval_key`; `summary` when it's asked; `peer_uid` when it's shown for the first time, and with `approver_note` (the answer's `by`) when it's answered; `why` when a reload's policy change expired it. The time between `shown` and `approved` or `denied` is how long a person took to decide. A request run on an approval is logged `allowed` with its `approval_key`, and an asked one `refused` with its `approval_id`. `yorvogate_approvals_total` and `yorvogate_approvals_pending` count them.
+**Logged:** each ask's events are `approval` lines, with `event` (`asked`, `shown`, `approved`, `denied`, `used`, `expired`, `too-many`, and with a webhook `webhook-sent` or `webhook-failed`), `listener`, `scope`, `endpoint`, `approval_id` and `approval_key`; `summary` when it's asked; `peer_uid` when it's shown for the first time, and with `approver_note` (the answer's `by`) when it's answered; `why` when a reload's policy change expired it (`policy-changed`) or a post failed (`timeout`, `unreachable`, `status` with the receiver's `status`, `busy`, `secret`, `too-large`). The time between `shown` and `approved` or `denied` is how long a person took to decide. A request run on an approval is logged `allowed` with its `approval_key`, and an asked one `refused` with its `approval_id`. `yorvogate_approvals_total` and `yorvogate_approvals_pending` count them.
 
-**What asking doesn't protect against:** a person who approves something harmful (`approvable` bounds what they can approve: choose it as the most you'd ever allow), an account that may connect to the admin socket (it may approve anything approvable), and what an approved image does once it runs (an ask names the image; it doesn't inspect it).
+**What asking doesn't protect against:** a webhook receiver that shows a person something else than it was posted (a post is signed, but what a chat tool displays isn't YorvoGate's: the admin socket's `show` is), a person who approves something harmful (`approvable` bounds what they can approve: choose it as the most you'd ever allow), an account that may connect to the admin socket (it may approve anything approvable), and what an approved image does once it runs (an ask names the image; it doesn't inspect it).
 
 ## Docker's defaults
 
@@ -580,7 +600,7 @@ Docker and Compose give a container 10 seconds to stop before they kill it. Keep
 
 ## Formats and versions
 
-The configuration and the scope files each say their format: `version: 1` (YAML) and `"version": 1` (JSON). YorvoGate refuses a version it doesn't read, so a file written for a newer format fails at once, saying so, instead of being half-understood. Each format has a JSON Schema, published with every release (`yorvogate-config.v1.schema.json`, `yorvogate-scope.v1.schema.json`; and for what YorvoGate gives, `yorvogate-scope-status.v1.schema.json` for the [scope status](#scope-status) answer, `yorvogate-refusal.v1.schema.json` for [a refusal](#what-a-refusal-says), `yorvogate-log.v1.schema.json` for [the log](#logs), `yorvogate-readiness.v1.schema.json` for [`/readyz`](#monitoring), `yorvogate-version.v1.schema.json` for `yorvogate version --json`, the Docker API versions a build serves, and `yorvogate-approval.v1.schema.json` for [an ask](#asking-a-person) on the admin socket) and kept in [`schemas/`](../schemas): an orchestrator can check what it writes before YorvoGate reads it.
+The configuration and the scope files each say their format: `version: 1` (YAML) and `"version": 1` (JSON). YorvoGate refuses a version it doesn't read, so a file written for a newer format fails at once, saying so, instead of being half-understood. Each format has a JSON Schema, published with every release (`yorvogate-config.v1.schema.json`, `yorvogate-scope.v1.schema.json`; and for what YorvoGate gives, `yorvogate-scope-status.v1.schema.json` for the [scope status](#scope-status) answer, `yorvogate-refusal.v1.schema.json` for [a refusal](#what-a-refusal-says), `yorvogate-log.v1.schema.json` for [the log](#logs), `yorvogate-readiness.v1.schema.json` for [`/readyz`](#monitoring), `yorvogate-version.v1.schema.json` for `yorvogate version --json`, the Docker API versions a build serves, and `yorvogate-approval.v1.schema.json` for [an ask](#asking-a-person) on the admin socket, `yorvogate-webhook.v1.schema.json` for a webhook's post of one) and kept in [`schemas/`](../schemas): an orchestrator can check what it writes before YorvoGate reads it.
 
 - Before 1.0, a change that breaks a format ships only in a minor release (0.4, 0.5), never in a patch release (0.3.1).
 - An old format keeps working for at least one minor release after its successor, with a warning from `yorvogate check` and in the logs.

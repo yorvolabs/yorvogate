@@ -220,3 +220,65 @@ func TestThePolicyDigest(t *testing.T) {
 		}
 	}
 }
+
+// A webhook is signed, and reaches only what an operator means: https, or http to a loopback address
+// (a relay on the host); no credentials in its URL, which would be logged.
+func TestAWebhookIsCheckedWhenRead(t *testing.T) {
+	const approvable = "    approvable: {capabilities: [NET_ADMIN]}\n"
+
+	for name, c := range map[string]struct{ webhook, want string }{
+		"https":                 {`{url: "https://approvals.example.internal/yorvogate", secret_file: /etc/yorvogate/webhook.key}`, ""},
+		"http to loopback":      {`{url: "http://127.0.0.1:8080/ask", secret_file: /etc/yorvogate/webhook.key}`, ""},
+		"http to IPv6 loopback": {`{url: "http://[::1]:8080/ask", secret_file: /etc/yorvogate/webhook.key}`, ""},
+		"http elsewhere":        {`{url: "http://approvals.example.internal/", secret_file: /etc/yorvogate/webhook.key}`, "https, or http to a loopback address"},
+		"http to localhost":     {`{url: "http://localhost:8080/", secret_file: /etc/yorvogate/webhook.key}`, "https, or http to a loopback address"},
+		"another scheme":        {`{url: "ftp://approvals.example.internal/", secret_file: /etc/yorvogate/webhook.key}`, "https, or http to a loopback address"},
+		"credentials":           {`{url: "https://u:p@approvals.example.internal/", secret_file: /etc/yorvogate/webhook.key}`, "no user or password"},
+		"a fragment":            {`{url: "https://approvals.example.internal/#x", secret_file: /etc/yorvogate/webhook.key}`, "no fragment"},
+		"not a URL":             {`{url: "https://%zz/", secret_file: /etc/yorvogate/webhook.key}`, "approvals.webhook.url"},
+		"no host":               {`{url: "https:///ask", secret_file: /etc/yorvogate/webhook.key}`, "approvals.webhook.url"},
+		"no url":                {`{secret_file: /etc/yorvogate/webhook.key}`, "approvals.webhook.url"},
+		"no secret":             {`{url: "https://approvals.example.internal/"}`, "approvals.webhook.secret_file"},
+		"a relative secret":     {`{url: "https://approvals.example.internal/", secret_file: webhook.key}`, "approvals.webhook.secret_file"},
+		"an unclean secret":     {`{url: "https://approvals.example.internal/", secret_file: /etc/yorvogate/../webhook.key}`, "approvals.webhook.secret_file"},
+	} {
+		c2, err := Parse([]byte(asking(approvable + "    approvals: {webhook: " + c.webhook + "}\n")))
+
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: %v", name, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		case c.want == "" && c2.Listeners[0].Webhook() == nil:
+			t.Errorf("%s: no webhook", name)
+		}
+	}
+}
+
+// Where asks are notified isn't policy: changing it keeps every ask, as a hold or a lifetime doesn't.
+func TestTheWebhookIsntPolicy(t *testing.T) {
+	digest := func(webhook string) string {
+		c, err := Parse([]byte(asking("    approvable: {capabilities: [NET_ADMIN]}\n    approvals: {hold: 10s" + webhook + "}\n")))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return c.Listeners[0].PolicyDigest()
+	}
+
+	none := digest("")
+	one := digest(`, webhook: {url: "https://a.example/", secret_file: /etc/a.key}`)
+	other := digest(`, webhook: {url: "https://b.example/", secret_file: /etc/b.key}`)
+
+	if none != one || one != other {
+		t.Errorf("the webhook changes the policy: %s %s %s", none, one, other)
+	}
+
+	if digest("") == func() string {
+		c, _ := Parse([]byte(asking("    approvable: {capabilities: [NET_ADMIN]}\n    approvals: {hold: 11s}\n")))
+
+		return c.Listeners[0].PolicyDigest()
+	}() {
+		t.Error("the hold isn't policy")
+	}
+}

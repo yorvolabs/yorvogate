@@ -78,6 +78,10 @@ func TestEveryExampleIsValid(t *testing.T) {
 		// ...and its state file's folder, where the image spool is by default: this host's /var/lib
 		// isn't YorvoGate's to write
 		content = strings.ReplaceAll(content, "/var/lib/yorvogate/", t.TempDir()+"/")
+		// ...and its webhook key, one this test writes
+		key := filepath.Join(t.TempDir(), "webhook.key")
+		_ = os.WriteFile(key, []byte(strings.Repeat("k", 64)+"\n"), 0o600)
+		content = strings.ReplaceAll(content, "/etc/yorvogate/webhook.key", key)
 		_ = os.WriteFile(path, []byte(content), 0o600)
 
 		var out, errs bytes.Buffer

@@ -371,6 +371,7 @@ func TestARefusedReloadKeepsTheRunningConfiguration(t *testing.T) {
 		{"a restart-only key", strings.Replace(good, "unix://"+docker, "unix://"+dir+"/other.sock", 1), "upstream can't change"},
 		{"a scoped listener's folder", strings.Replace(good, "scopes: "+scopes, "scopes: "+dir, 1), "listener sites's scopes can't change"},
 		{"a bad grace", good + "shutdown_grace: forever\n", "shutdown_grace"},
+		{"a webhook key it can't read", strings.Replace(good, "scopes: "+scopes+"}", "scopes: "+scopes+", approvable: {capabilities: [NET_ADMIN]}, approvals: {webhook: {url: 'https://approvals.example/', secret_file: "+dir+"/no.key}}}", 1), "approvals.webhook.secret_file"},
 	} {
 		// A scope file comes before the signal: the rescan after the refused reload opens its socket
 		name := "site" + string(rune('a'+i))
@@ -400,7 +401,7 @@ func TestARefusedReloadKeepsTheRunningConfiguration(t *testing.T) {
 		}
 	}
 
-	if _, metrics := status(t, over(admin), "/metrics"); !strings.Contains(metrics, `yorvogate_config_reloads_total{result="refused"} 6`) || !strings.Contains(metrics, "yorvogate_config_last_reload_success 0") || !strings.Contains(metrics, `yorvogate_config_info{sha256="`+digest([]byte(good))+`"} 1`) {
+	if _, metrics := status(t, over(admin), "/metrics"); !strings.Contains(metrics, `yorvogate_config_reloads_total{result="refused"} 7`) || !strings.Contains(metrics, "yorvogate_config_last_reload_success 0") || !strings.Contains(metrics, `yorvogate_config_info{sha256="`+digest([]byte(good))+`"} 1`) {
 		t.Errorf("metrics: %s", metrics)
 	}
 

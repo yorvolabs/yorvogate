@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
+	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -35,8 +38,19 @@ type Approvals struct {
 	Lifetime string `yaml:"lifetime"`
 	// Pending is how many asks one scope may have waiting (from 1 to 16; by default 4).
 	Pending int `yaml:"pending"`
+	// Webhook, when set, is told of each new ask. It only notifies: an ask is answered on the admin
+	// socket alone. Where asks are told isn't policy, so it's no part of the policy's digest.
+	Webhook *Webhook `yaml:"webhook" json:"-"`
 
 	hold, lifetime time.Duration
+}
+
+// Webhook is where a listener's new asks are posted, signed.
+type Webhook struct {
+	// URL is https, or http to a loopback address (a relay on the host); never with credentials.
+	URL string `yaml:"url"`
+	// SecretFile is the absolute name of the file of the key the posts are signed with (HMAC-SHA256).
+	SecretFile string `yaml:"secret_file"`
 }
 
 const (
@@ -92,6 +106,15 @@ func (l *Listener) Pending() int {
 	}
 
 	return l.Approvals.Pending
+}
+
+// Webhook is where the listener's new asks are posted; nil when nowhere.
+func (l *Listener) Webhook() *Webhook {
+	if l.Approvals == nil {
+		return nil
+	}
+
+	return l.Approvals.Webhook
 }
 
 // Widened is the listener's policy with what's approvable added: what an approved request is held to.
@@ -213,7 +236,44 @@ func (a *Approvals) settle() error {
 		return errors.New("approvals.pending: between 1 and 16")
 	}
 
+	if a.Webhook != nil {
+		return a.Webhook.check()
+	}
+
 	return nil
+}
+
+// check holds a webhook to https, or http to a loopback address, with no credentials in its URL
+// (they'd be logged), and to a secret file named absolutely.
+func (w *Webhook) check() error {
+	u, err := url.Parse(w.URL)
+
+	switch {
+	case w.URL == "" || err != nil || u.Host == "" || u.Opaque != "":
+		return fmt.Errorf("approvals.webhook.url: %q must be a URL (\"https://approvals.example/yorvogate\")", w.URL)
+	case u.User != nil:
+		return errors.New("approvals.webhook.url: no user or password in it (it's logged): give the receiver the secret_file's key instead")
+	case u.Fragment != "" || strings.Contains(w.URL, "#"):
+		return errors.New("approvals.webhook.url: no fragment")
+	case u.Scheme == "https":
+	case u.Scheme == "http" && loopback(u.Hostname()):
+	default:
+		return fmt.Errorf("approvals.webhook.url: %q must be https, or http to a loopback address (127.0.0.1, ::1)", w.URL)
+	}
+
+	if !filepath.IsAbs(w.SecretFile) || filepath.Clean(w.SecretFile) != w.SecretFile {
+		return fmt.Errorf("approvals.webhook.secret_file: %q must be an absolute file name", w.SecretFile)
+	}
+
+	return nil
+}
+
+// loopback tells whether a URL's host is a loopback address, written as one (a name could resolve
+// elsewhere).
+func loopback(host string) bool {
+	a, err := netip.ParseAddr(host)
+
+	return err == nil && a.IsLoopback()
 }
 
 func approvableList() []string {

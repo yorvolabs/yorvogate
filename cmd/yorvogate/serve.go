@@ -93,6 +93,10 @@ func serve(ctx context.Context, path string, log *slog.Logger) error {
 		return err
 	}
 
+	if err := gate.CheckWebhooks(c); err != nil {
+		return err
+	}
+
 	for _, warn := range stateWarnings(c, registry, false) {
 		log.Warn("scopes", "warning", warn)
 	}
@@ -140,6 +144,8 @@ func serve(ctx context.Context, path string, log *slog.Logger) error {
 	if c.Admin != nil && strings.HasPrefix(c.Admin.Address, "unix:///") {
 		p.approvals = gate.NewApprovals()
 		p.approvals.LogApprovals(log, p.metrics)
+		// Each new ask posted to its listener's webhook, by the configuration in effect
+		p.approvals.PostTo(p.live)
 	}
 
 	for _, l := range c.Listeners {
@@ -495,6 +501,10 @@ func (p *process) validate(running *config.Config, content []byte) (*config.Conf
 	}
 
 	if err := gate.CheckSpool(next); err != nil {
+		return nil, config.Reload{}, err
+	}
+
+	if err := gate.CheckWebhooks(next); err != nil {
 		return nil, config.Reload{}, err
 	}
 
