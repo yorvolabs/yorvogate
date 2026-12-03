@@ -1,0 +1,134 @@
+---
+name: Run what ships
+
+# The release's own image, on each platform it's built for, on a machine of that platform: pulled by
+# its digest, its signature checked for the release's tag, its binary copied out of it and run by the
+# conformance suite. Nothing here builds YorvoGate: bin/ holds only the image's binary.
+#   - called by the release, before anything is tagged or published (a failure publishes nothing);
+#   - by hand, on a version already released (its image found by the version, its signature for its
+#     tag checked).
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The version (1.2.3, or 1.2.3-rc.1)
+        required: true
+        type: string
+      digest:
+        description: The image's index digest (sha256:…)
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      version:
+        description: A released version (1.2.3, or 1.2.3-rc.1)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  shipped:
+    name: What ships, on ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read    # the image, before its version names it
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-26.04
+            elf: x86-64
+          - platform: linux/arm64
+            runner: ubuntu-26.04-arm
+            elf: ARM aarch64
+    env:
+      IMAGE: ghcr.io/yorvolabs/yorvogate
+      VERSION: ${{ inputs.version }}
+      # The Engine CI's conformance runs against (ci.yaml)
+      DOCKER_VERSION: 29.10.0
+    steps:
+      - name: A version
+        run: |
+          printf '%s\n' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?' || { echo "::error::Not a version: $VERSION"; exit 1; }
+
+      # The suite as it is at the release's tag, not as it is on main
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/v${{ inputs.version }}
+          persist-credentials: false
+      - name: Run as this runner's user
+        run: |
+          echo "HOST_UID=$(id -u)" >> "$GITHUB_ENV"
+          echo "HOST_GID=$(id -g)" >> "$GITHUB_ENV"
+
+      - name: Sign in to ghcr.io
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install cosign
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          cosign-release: v3.1.4
+
+      # Called by the release, the digest it pushed; by hand, the one its version names now. Either
+      # way the image must be signed by the release workflow for exactly this version's tag.
+      - name: The image, signed for v${{ inputs.version }}
+        env:
+          GIVEN: ${{ inputs.digest }}
+        run: |
+          digest=$GIVEN
+          if [ -z "$digest" ]; then
+            digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          fi
+          printf '%s\n' "$digest" | grep -Eqx 'sha256:[0-9a-f]{64}' || { echo "::error::Not a digest: $digest"; exit 1; }
+          cosign verify \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yaml@refs/tags/v$VERSION" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "$IMAGE@$digest" > /dev/null
+          echo "DIGEST=$digest" >> "$GITHUB_ENV"
+          echo "Image: $IMAGE@$digest"
+
+      - name: Its binary, for ${{ matrix.platform }}
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ELF: ${{ matrix.elf }}
+        run: |
+          docker pull --platform "$PLATFORM" "$IMAGE@$DIGEST"
+          mkdir -p bin
+          c=$(docker create --platform "$PLATFORM" "$IMAGE@$DIGEST")
+          docker cp "$c:/usr/local/bin/yorvogate" bin/yorvogate
+          docker rm "$c" > /dev/null
+          # The machine's own architecture, run natively: no emulator stands in for it
+          file bin/yorvogate | tee "$RUNNER_TEMP/file.txt"
+          grep -q "ELF 64-bit LSB executable, $ELF" "$RUNNER_TEMP/file.txt"
+          [ "$(uname -m)" = "$(case "$PLATFORM" in linux/amd64) echo x86_64 ;; linux/arm64) echo aarch64 ;; esac)" ]
+          said=$(bin/yorvogate version)
+          [ "$said" = "yorvogate $VERSION" ] || { echo "::error::The binary says \"$said\", not \"yorvogate $VERSION\"."; exit 1; }
+
+      - name: Docker Engine ${{ env.DOCKER_VERSION }}
+        run: |
+          test/ci/docker-repo.sh setup
+          test/ci/docker-repo.sh install "$DOCKER_VERSION"
+          sudo systemctl reset-failed docker.service docker.socket || true
+          sudo systemctl restart docker || { sudo journalctl -u docker.service --no-pager -n 50; exit 1; }
+          [ "$(docker version --format '{{.Server.Version}}')" = "$DOCKER_VERSION" ]
+      - name: The AppArmor profile for rootless BuildKit
+        run: |
+          sudo cp examples/apparmor/yorvogate-buildkit-rootless /etc/apparmor.d/
+          sudo apparmor_parser -r /etc/apparmor.d/yorvogate-buildkit-rootless
+          sudo aa-status | grep -q yorvogate-buildkit-rootless
+
+      - name: The suite, then Quire Server's use
+        env:
+          YGC_APPARMOR: yorvogate-buildkit-rootless
+        run: test/conformance/run.sh
+      - name: The gate's logs are the log schema's, and carry the codes the attacks call for
+        run: docker compose -f compose.dev.yaml run --rm -T -e YGC_LOGS=/src/test/conformance/out go go test -count=1 -run TestConformanceLogs ./cmd/yorvogate/

@@ -4,6 +4,10 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Changed
+
+- A release is published only after its own image's binary, copied out of the signed image, passes the conformance suite on an x86_64 and an arm64 machine. Until now this was checked by hand, on x86_64 only, after publishing.
+
 ## [0.5.0-rc.1] - 2026-12-02
 
 A release candidate of 0.5.0, to try asking a person, scopes that expire and removal at expiry on real hosts before 0.5.0. It isn't for production. Two of its changes are breaking: before you try it, add `"version": 1` to every scope file, and run its `yorvogate check` on your configuration (below).
