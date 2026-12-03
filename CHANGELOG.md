@@ -4,9 +4,16 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [0.5.0-rc.2] - 2026-12-03
+
+A second release candidate of 0.5.0, with the same gate code as rc.1, made by the new release path: its image's own binary ran the conformance suite on x86_64 and arm64 before anything was published. It isn't for production. Everything 0.5 changes, including its two breaking changes, is in [0.5.0-rc.1's notes](https://github.com/yorvolabs/yorvogate/releases/tag/v0.5.0-rc.1): read them before you try it.
+
 ### Changed
 
-- A release is published only after its own image's binary, copied out of the signed image, passes the conformance suite on an x86_64 and an arm64 machine. Until now this was checked by hand, on x86_64 only, after publishing.
+- A release is published only after its own image's binary, copied out of the signed image, passes the conformance suite on an x86_64 and an arm64 machine. The release's archives hold those same binaries, not a second build. Until now this was checked by hand, on x86_64 only, after publishing.
+- The release's image is scanned with Trivy 0.77.0.
+- [docs/performance.md](https://github.com/yorvolabs/yorvogate/blob/v0.5.0-rc.2/docs/performance.md) has 0.5's figures, from CI's full benchmark run on its gate code.
+- [docs/configuration.md](https://github.com/yorvolabs/yorvogate/blob/v0.5.0-rc.2/docs/configuration.md#scope-files-scoped-listeners) says that a Compose one-off container (`compose run`) on a shared network needs a fixed `--name` that its scope lists among the network's aliases: Compose gives it a random name as an alias.
 
 ## [0.5.0-rc.1] - 2026-12-02
 
@@ -246,7 +253,8 @@ The first release.
 - **Every decision logged** as JSON; every refusal a Docker-style error that says why.
 - **Releases:** an image for x86_64 and arm64 (static, on distroless, as a user without privileges), with its SBOM and build provenance; reproducible binaries with signed checksums. The image of this release isn't signed: image signatures start with 0.2.0.
 
-[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v0.5.0-rc.1...HEAD
+[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v0.5.0-rc.2...HEAD
+[0.5.0-rc.2]: https://github.com/yorvolabs/yorvogate/compare/v0.5.0-rc.1...v0.5.0-rc.2
 [0.5.0-rc.1]: https://github.com/yorvolabs/yorvogate/compare/v0.4.0...v0.5.0-rc.1
 [0.4.0]: https://github.com/yorvolabs/yorvogate/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/yorvolabs/yorvogate/compare/v0.2.2...v0.3.0
