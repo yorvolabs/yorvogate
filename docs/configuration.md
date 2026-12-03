@@ -304,7 +304,7 @@ The way out, when there's one, is a proxy the orchestrator runs: on a shared int
 - A record goes when its scope file does. While a scopes folder doesn't exist at the start, every record is kept.
 - It also records each scope whose [removal at expiry](#removal-at-expiry) has started, so the scope stays expired across restarts. The record goes when the scope's file does.
 - Its format is version 2. A version 1 file (YorvoGate 0.4 and earlier) isn't trusted and holds nothing: only the claims of scope files that aren't valid at the upgrade are lost, so run `yorvogate check` first and fix what it refuses.
-- A state file that's missing, or that YorvoGate can't trust (others can write it, or it isn't valid), holds nothing. `yorvogate check` and the logs say so, and `check` warns when there's no `state_file` at all.
+- A state file that's missing, or that YorvoGate can't trust (others can write it, or it isn't valid), holds nothing. `yorvogate check` and the logs say so, and `check` warns when there's no `state_file` at all. The log's `state file` line is an error, except for a file an earlier release wrote in a format this one replaces (`version 1 isn't one this build reads (2)`): that's the one-time change an upgrade's notes announce, logged as a warning, and the file is written again in the new format.
 
 ## The image spool
 

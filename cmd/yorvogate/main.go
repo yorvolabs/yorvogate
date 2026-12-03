@@ -480,8 +480,12 @@ func report(c *config.Config, registry *scope.Registry, reported map[string]stri
 		}
 	}
 
+	// A state file an earlier release wrote is replaced at an upgrade, as its notes say: a warning.
+	// Any other state file problem is an error.
+	stateExpected := false
 	if err := registry.StateProblem(); err != nil {
 		now["state"] = err.Error()
+		stateExpected = scope.OnlyOlderState(err)
 	}
 
 	for key, why := range now {
@@ -489,7 +493,9 @@ func report(c *config.Config, registry *scope.Registry, reported map[string]stri
 			continue
 		}
 
-		if key == "state" {
+		if key == "state" && stateExpected {
+			log.Warn("state file", "reason", why)
+		} else if key == "state" {
 			log.Error("state file", "reason", why)
 		} else if scoped, ok := strings.CutPrefix(key, "expired/"); ok {
 			listener, name, _ := strings.Cut(scoped, "/")

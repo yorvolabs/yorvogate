@@ -15,6 +15,38 @@ import (
 // stateVersion is the state file's format: 2 keeps the scopes whose removal has started.
 const stateVersion = 2
 
+// ErrOlderState marks a state file an earlier release wrote, in a format this build replaces: the
+// expected, one-time loss at an upgrade, not a fault. Every other state file this build can't trust
+// (others can write it, it isn't valid, its version is newer or unknown) is not it.
+var ErrOlderState = errors.New("a state file of an earlier release")
+
+type olderStateError struct{ message string }
+
+func (e olderStateError) Error() string { return e.message }
+
+func (olderStateError) Is(target error) bool { return target == ErrOlderState }
+
+// OnlyOlderState tells whether every problem err joins is an earlier release's state file: the one
+// state file problem that is expected.
+func OnlyOlderState(err error) bool {
+	if err == nil {
+		return false
+	}
+
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		errs := joined.Unwrap()
+		for _, e := range errs {
+			if !OnlyOlderState(e) {
+				return false
+			}
+		}
+
+		return len(errs) > 0
+	}
+
+	return errors.Is(err, ErrOlderState)
+}
+
 // state is the state file: each scope's last accepted claims. It only ever keeps claims out of
 // other scopes' reach. A scope acts on its own file alone, so a stale or edited state file can
 // refuse names (it can deny service) but never gives any scope a name, label or image its own file
@@ -59,7 +91,12 @@ func readState(path string) (map[string]claims, map[string]time.Time, error) {
 	}
 
 	if s.Version != stateVersion {
-		return held, removing, fmt.Errorf("state file %s: version %d isn't one this build reads (%d); nothing it holds is kept", path, s.Version, stateVersion)
+		message := fmt.Sprintf("state file %s: version %d isn't one this build reads (%d); nothing it holds is kept", path, s.Version, stateVersion)
+		if s.Version >= 1 && s.Version < stateVersion {
+			return held, removing, olderStateError{message}
+		}
+
+		return held, removing, errors.New(message)
 	}
 
 	var bad []string

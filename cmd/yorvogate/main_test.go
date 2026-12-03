@@ -7,6 +7,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"io"
 	"log/slog"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/yorvolabs/yorvogate/internal/config"
+	"github.com/yorvolabs/yorvogate/internal/scope"
 )
 
 func TestVersion(t *testing.T) {
@@ -740,5 +742,55 @@ func TestCheckReadsAWebhooksKey(t *testing.T) {
 		if code := run([]string{"check", "--config", configFile}, &out, &errs); code != c.code || c.code == 1 && !strings.Contains(errs.String(), "listener sandbox: approvals.webhook.secret_file") {
 			t.Errorf("%s: %d %q %q", name, code, out.String(), errs.String())
 		}
+	}
+}
+
+// An earlier release's state file, replaced at an upgrade as its notes say, is logged as a
+// warning; any other state file problem stays an error. The reason's text is the same either way.
+func TestTheStateFileLogLevel(t *testing.T) {
+	for name, c := range map[string]struct {
+		content string
+		level   string
+	}{
+		"an earlier release's (version 1)": {`{"version": 1, "scopes": {}}`, "WARN"},
+		"a newer release's (version 3)":    {`{"version": 3, "scopes": {}}`, "ERROR"},
+		"not valid":                        {`{"version": 1,`, "ERROR"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			state := filepath.Join(t.TempDir(), "state.json")
+			if err := os.WriteFile(state, []byte(c.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			registry := scope.NewRegistry(nil, state)
+			if err := registry.Reload(); err != nil {
+				t.Fatal(err)
+			}
+
+			var out bytes.Buffer
+			report(&config.Config{}, registry, map[string]string{}, nil, slog.New(slog.NewJSONHandler(&out, nil)))
+
+			var line struct {
+				Level  string `json:"level"`
+				Msg    string `json:"msg"`
+				Reason string `json:"reason"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &line); err != nil {
+				t.Fatalf("%v: %q", err, out.String())
+			}
+
+			if line.Msg != "state file" || line.Level != c.level || !strings.Contains(line.Reason, "nothing it holds is kept") {
+				t.Errorf("%+v, want level %s", line, c.level)
+			}
+		})
+	}
+
+	// Still the words an operator matches on
+	state := filepath.Join(t.TempDir(), "state.json")
+	_ = os.WriteFile(state, []byte(`{"version": 1, "scopes": {}}`), 0o600)
+	registry := scope.NewRegistry(nil, state)
+	_ = registry.Reload()
+	if err := registry.StateProblem(); err == nil || !strings.Contains(err.Error(), "version 1 isn't one this build reads (2)") {
+		t.Errorf("%v", err)
 	}
 }

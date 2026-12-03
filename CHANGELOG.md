@@ -4,6 +4,10 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Changed
+
+- A state file that an earlier release wrote, in a format this release replaces, is logged as a warning instead of an error: it's the one-time change at an upgrade, and the file is written again in the new format. The message is unchanged. Every other state file YorvoGate can't trust is still logged as an error.
+
 ## [0.5.0-rc.2] - 2026-12-03
 
 A second release candidate of 0.5.0, with the same gate code as rc.1, made by the new release path: its image's own binary ran the conformance suite on x86_64 and arm64 before anything was published. It isn't for production. Everything 0.5 changes, including its two breaking changes, is in [0.5.0-rc.1's notes](https://github.com/yorvolabs/yorvogate/releases/tag/v0.5.0-rc.1): read them before you try it.
