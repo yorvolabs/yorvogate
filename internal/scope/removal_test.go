@@ -2,6 +2,7 @@ package scope
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -143,7 +144,46 @@ func TestAVersion1StateFileIsntTrusted(t *testing.T) {
 	r := NewRegistry([]Folder{{Listener: "sites", Dir: dir}}, state)
 	reload(t, r)
 
-	if err := r.StateProblem(); err == nil || !strings.Contains(err.Error(), "version 1 isn't one this build reads (2)") {
+	if err := r.StateProblem(); err == nil || !strings.Contains(err.Error(), "version 1 isn't one this build reads (2)") || !OnlyOlderState(err) {
 		t.Errorf("%v", err)
+	}
+}
+
+// Only an earlier release's format is the expected problem: a newer or unknown version, a file
+// that isn't valid, or one others can write is not, alone or joined with the expected one.
+func TestOnlyAnEarlierReleasesStateFileIsExpected(t *testing.T) {
+	for name, c := range map[string]struct {
+		content string
+		mode    os.FileMode
+		older   bool
+	}{
+		"version 1":        {`{"version": 1, "scopes": {}}`, 0o600, true},
+		"version 3":        {`{"version": 3, "scopes": {}}`, 0o600, false},
+		"no version":       {`{"scopes": {}}`, 0o600, false},
+		"version -1":       {`{"version": -1, "scopes": {}}`, 0o600, false},
+		"not JSON":         {`{"version": 1,`, 0o600, false},
+		"an unknown field": {`{"version": 1, "scopes": {}, "extra": 1}`, 0o600, false},
+		"others can write": {`{"version": 1, "scopes": {}}`, 0o622, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			state := filepath.Join(t.TempDir(), "state.json")
+			if err := os.WriteFile(state, []byte(c.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := os.Chmod(state, c.mode); err != nil {
+				t.Fatal(err)
+			}
+
+			_, _, err := readState(state)
+			if err == nil || OnlyOlderState(err) != c.older {
+				t.Errorf("OnlyOlderState(%v) = %v, want %v", err, OnlyOlderState(err), c.older)
+			}
+		})
+	}
+
+	older := olderStateError{"state file x: version 1 isn't one this build reads (2); nothing it holds is kept"}
+	if OnlyOlderState(nil) || !OnlyOlderState(errors.Join(older, nil)) || OnlyOlderState(errors.Join(older, errors.New("state file x: can't be written"))) {
+		t.Error("a write error joined with an earlier release's file isn't only the expected problem")
 	}
 }
