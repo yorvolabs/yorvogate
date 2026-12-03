@@ -12,7 +12,7 @@ What YorvoGate adds to a request's time, how much memory it takes to list a larg
 
 ## Results
 
-The tables below are `results.md` from CI's scheduled full run of 2026-12-03 on commit 80562ed (0.5.0-rc.1), on GitHub's `ubuntu-26.04` runner with Docker Engine 29.10.0 on the containerd image store. 0.5.0's gate code is that commit's: what came after it changes only the release workflow and documentation. The regression gate's [`baseline.json`](../test/bench/baseline.json) is unchanged: the medians of three full CI runs of 2026-11-22, on Docker Engine 29.10.0, on three CPU models.
+The tables below are `results.md` from CI's scheduled full run of 2026-12-03 on commit 80562ed (0.5.0-rc.1), on GitHub's `ubuntu-26.04` runner with Docker Engine 29.10.0 on the containerd image store. Since that commit, 0.5.0's gate code changes only the level of one log line about the state file, which isn't on any request's path. Everything else after it is the release workflow and documentation. The regression gate's [`baseline.json`](../test/bench/baseline.json) is unchanged: the medians of three full CI runs of 2026-11-22, on Docker Engine 29.10.0, on three CPU models.
 
 Measured 2026-12-03 (full run) on Intel(R) Xeon(R) 6975P-C, 4 CPUs, 15700 MiB; Linux 7.0.0-1018-aws; Docker 29.10.0 (API 1.57, overlayfs, containerd); go1.27.4; YorvoGate dev (80562ed26d1d).
 

@@ -4,6 +4,10 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [0.5.0-rc.3] - 2026-12-03
+
+A third release candidate of 0.5.0: rc.2 with one change, the level of a log line. 0.5.0 is to be cut from it. It isn't for production. Everything 0.5 changes, including its two breaking changes, is in [0.5.0-rc.1's notes](https://github.com/yorvolabs/yorvogate/releases/tag/v0.5.0-rc.1), and how releases are made now is in [0.5.0-rc.2's](https://github.com/yorvolabs/yorvogate/releases/tag/v0.5.0-rc.2).
+
 ### Changed
 
 - A state file that an earlier release wrote, in a format this release replaces, is logged as a warning instead of an error: it's the one-time change at an upgrade, and the file is written again in the new format. The message is unchanged. Every other state file YorvoGate can't trust is still logged as an error.
@@ -257,7 +261,8 @@ The first release.
 - **Every decision logged** as JSON; every refusal a Docker-style error that says why.
 - **Releases:** an image for x86_64 and arm64 (static, on distroless, as a user without privileges), with its SBOM and build provenance; reproducible binaries with signed checksums. The image of this release isn't signed: image signatures start with 0.2.0.
 
-[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v0.5.0-rc.2...HEAD
+[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v0.5.0-rc.3...HEAD
+[0.5.0-rc.3]: https://github.com/yorvolabs/yorvogate/compare/v0.5.0-rc.2...v0.5.0-rc.3
 [0.5.0-rc.2]: https://github.com/yorvolabs/yorvogate/compare/v0.5.0-rc.1...v0.5.0-rc.2
 [0.5.0-rc.1]: https://github.com/yorvolabs/yorvogate/compare/v0.4.0...v0.5.0-rc.1
 [0.4.0]: https://github.com/yorvolabs/yorvogate/compare/v0.3.0...v0.4.0
