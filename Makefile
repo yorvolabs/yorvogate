@@ -82,12 +82,18 @@ mutation:
 	done; \
 	[ $$fail -eq 0 ]
 
-# A release's binaries (Linux, x86_64 and arm64), reproducible, and their SHA256SUMS
+# A release's binaries (Linux, x86_64 and arm64), reproducible, and their SHA256SUMS. With
+# BINARIES=<dir>, the binaries in <dir>/amd64 and <dir>/arm64 are packed instead of built: the release
+# packs those it copied out of the image that ran the conformance suite.
 dist:
 	rm -rf dist && mkdir -p dist
 	for arch in amd64 arm64; do \
-		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -buildvcs=false -ldflags "-s -w -buildid= -X main.version=$(VERSION)" \
-			-o dist/yorvogate ./cmd/yorvogate && \
+		if [ -n "$(BINARIES)" ]; then \
+			cp "$(BINARIES)/$$arch/yorvogate" dist/yorvogate && chmod 0755 dist/yorvogate; \
+		else \
+			CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -buildvcs=false -ldflags "-s -w -buildid= -X main.version=$(VERSION)" \
+				-o dist/yorvogate ./cmd/yorvogate; \
+		fi && \
 		tar -C dist --owner=0 --group=0 --numeric-owner --mtime='2026-01-01 00:00Z' -czf dist/yorvogate-$(VERSION)-linux-$$arch.tar.gz yorvogate && \
 		rm dist/yorvogate || exit 1; \
 	done

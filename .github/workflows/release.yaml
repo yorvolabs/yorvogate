@@ -9,6 +9,8 @@ name: Release
 #   - the binaries for Linux (x86_64, arm64), the formats' JSON Schemas, the AppArmor profile for
 #     rootless BuildKit, their SHA256SUMS, and its signature (a Sigstore bundle);
 #   - a GitHub release with them, and the changelog's section for the version as its notes.
+# The image's own binary runs the conformance suite on each platform (shipped.yaml) before anything is
+# tagged or published: a release whose binary fails there leaves only an untagged image.
 on:
   push:
     tags:
@@ -69,15 +71,18 @@ jobs:
           [ "$status $conclusion" = "completed success" ] || { echo "::error::CI's run on $GITHUB_SHA: $status, $conclusion ($url). No release without it."; exit 1; }
           echo "CI passed: $url"
 
-  release:
-    name: Release
+  # The image, pushed by its digest, scanned and signed; nothing names it yet
+  image:
+    name: The image
     needs: check
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:
-      contents: write   # the GitHub release
+      contents: read
       packages: write   # the image on ghcr.io
       id-token: write   # Sigstore's keyless signing: this workflow's identity
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
     env:
       IMAGE: ghcr.io/yorvolabs/yorvogate
     steps:
@@ -148,29 +153,102 @@ jobs:
       - name: Sign the image
         run: cosign sign --yes "$IMAGE@${{ steps.image.outputs.digest }}"
 
+  # The image's own binary, on a machine of each platform, before anything is published
+  shipped:
+    name: Run what ships
+    needs: [check, image]
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/shipped.yaml
+    with:
+      version: ${{ needs.check.outputs.version }}
+      digest: ${{ needs.image.outputs.digest }}
+
+  # Only an image whose binary passed: the version names it, the binaries and the GitHub release
+  publish:
+    name: Publish
+    needs: [check, image, shipped]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: write   # the GitHub release
+      packages: write   # the image's version tag
+      id-token: write   # Sigstore's keyless signing of SHA256SUMS
+    env:
+      IMAGE: ghcr.io/yorvolabs/yorvogate
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Still the commit checked
+        env:
+          CHECKED: ${{ needs.check.outputs.commit }}
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$CHECKED" ] || [ "$(git rev-parse "$GITHUB_REF^{commit}")" != "$CHECKED" ]; then
+            echo "::error::$GITHUB_REF has moved since $CHECKED was checked: a newer run releases it, if it may be."
+            exit 1
+          fi
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Sign in to ghcr.io
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install cosign
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          cosign-release: v3.1.4
+
       - name: Tag the signed image
         # The version names exactly the image scanned and signed: tagged as it is (one source, so the
         # index is copied unchanged), then read back. Another digest under the tag is a failed release.
         env:
           VERSION: ${{ needs.check.outputs.version }}
-          DIGEST: ${{ steps.image.outputs.digest }}
+          DIGEST: ${{ needs.image.outputs.digest }}
         run: |
           docker buildx imagetools create --tag "$IMAGE:$VERSION" "$IMAGE@$DIGEST"
           tagged=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest.Digest}}' | tr -d '"')
           [ "$tagged" = "$DIGEST" ] || { echo "::error::$IMAGE:$VERSION is $tagged, not the signed $DIGEST."; exit 1; }
 
+      # The binaries are the image's, the ones that ran the conformance suite: copied out of it for each
+      # platform and packed, never built again. Each archive's binary is then read back and compared.
       - name: The binaries, their checksums, signed
         env:
           VERSION: ${{ needs.check.outputs.version }}
+          DIGEST: ${{ needs.image.outputs.digest }}
         run: |
-          HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose -f compose.dev.yaml run --rm go make dist VERSION="$VERSION"
+          for arch in amd64 arm64; do
+            mkdir -p "image-bin/$arch"
+            c=$(docker create --platform "linux/$arch" "$IMAGE@$DIGEST")
+            docker cp "$c:/usr/local/bin/yorvogate" "image-bin/$arch/yorvogate"
+            docker rm "$c" > /dev/null
+            # The platform's own binary: an image store that answered another platform's would pass
+            # every check after this one
+            case $arch in amd64) elf=x86-64 ;; arm64) elf='ARM aarch64' ;; esac
+            file "image-bin/$arch/yorvogate" | tee "$RUNNER_TEMP/file-$arch.txt"
+            grep -q "ELF 64-bit LSB executable, $elf" "$RUNNER_TEMP/file-$arch.txt" || { echo "::error::image-bin/$arch/yorvogate isn't a linux/$arch binary."; exit 1; }
+          done
+          HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose -f compose.dev.yaml run --rm go make dist VERSION="$VERSION" BINARIES=image-bin
+          for arch in amd64 arm64; do
+            packed=$(tar -xzOf "dist/yorvogate-$VERSION-linux-$arch.tar.gz" yorvogate | sha256sum | cut -d' ' -f1)
+            shipped=$(sha256sum "image-bin/$arch/yorvogate" | cut -d' ' -f1)
+            [ "$packed" = "$shipped" ] || { echo "::error::The $arch archive's binary ($packed) isn't the image's ($shipped)."; exit 1; }
+            echo "linux/$arch: the archive's binary is the image's, sha256 $shipped"
+          done
           cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
 
       - name: The GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check.outputs.version }}
-          DIGEST: ${{ steps.image.outputs.digest }}
+          DIGEST: ${{ needs.image.outputs.digest }}
         run: |
           # The changelog's section for the version, the Docker majors it's certified for, and the
           # image by digest
