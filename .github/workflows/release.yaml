@@ -217,11 +217,31 @@ jobs:
           tagged=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest.Digest}}' | tr -d '"')
           [ "$tagged" = "$DIGEST" ] || { echo "::error::$IMAGE:$VERSION is $tagged, not the signed $DIGEST."; exit 1; }
 
+      # The binaries are the image's, the ones that ran the conformance suite: copied out of it for each
+      # platform and packed, never built again. Each archive's binary is then read back and compared.
       - name: The binaries, their checksums, signed
         env:
           VERSION: ${{ needs.check.outputs.version }}
+          DIGEST: ${{ needs.image.outputs.digest }}
         run: |
-          HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose -f compose.dev.yaml run --rm go make dist VERSION="$VERSION"
+          for arch in amd64 arm64; do
+            mkdir -p "image-bin/$arch"
+            c=$(docker create --platform "linux/$arch" "$IMAGE@$DIGEST")
+            docker cp "$c:/usr/local/bin/yorvogate" "image-bin/$arch/yorvogate"
+            docker rm "$c" > /dev/null
+            # The platform's own binary: an image store that answered another platform's would pass
+            # every check after this one
+            case $arch in amd64) elf=x86-64 ;; arm64) elf='ARM aarch64' ;; esac
+            file "image-bin/$arch/yorvogate" | tee "$RUNNER_TEMP/file-$arch.txt"
+            grep -q "ELF 64-bit LSB executable, $elf" "$RUNNER_TEMP/file-$arch.txt" || { echo "::error::image-bin/$arch/yorvogate isn't a linux/$arch binary."; exit 1; }
+          done
+          HOST_UID=$(id -u) HOST_GID=$(id -g) docker compose -f compose.dev.yaml run --rm go make dist VERSION="$VERSION" BINARIES=image-bin
+          for arch in amd64 arm64; do
+            packed=$(tar -xzOf "dist/yorvogate-$VERSION-linux-$arch.tar.gz" yorvogate | sha256sum | cut -d' ' -f1)
+            shipped=$(sha256sum "image-bin/$arch/yorvogate" | cut -d' ' -f1)
+            [ "$packed" = "$shipped" ] || { echo "::error::The $arch archive's binary ($packed) isn't the image's ($shipped)."; exit 1; }
+            echo "linux/$arch: the archive's binary is the image's, sha256 $shipped"
+          done
           cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
 
       - name: The GitHub release
