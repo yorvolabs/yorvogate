@@ -4,6 +4,10 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+
+- SECURITY.md promises no legal action against good-faith security research, and lists the rules it must follow.
+
 ## [0.5.0] - 2026-12-03
 
 YorvoGate 0.5: agents and people. A listener can let a request that breaks its policy be asked of a person, who approves exactly that request on the admin socket; and a scope can end at a time its file gives, its objects removed. A scope's request for an API version Docker doesn't serve is refused with a reason of its own, and a release is now published only after its own image's binary passes the conformance suite on x86_64 and arm64. Two of its changes are breaking: before you update from 0.4, add `"version": 1` to every scope file, and run this release's `yorvogate check` on your configuration (below). Its notes include those of 0.5.0-rc.1, rc.2 and rc.3, which it replaces.
