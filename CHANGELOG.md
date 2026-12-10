@@ -4,14 +4,18 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [0.5.1-rc.1] - 2026-12-10
+
+A release candidate of 0.5.1, to try its two security fixes on real hosts before 0.5.1. It isn't for production. It fixes security flaws in 0.5.0 and earlier (below, and the advisory [GHSA-4qjq-q5mg-84g8](https://github.com/yorvolabs/yorvogate/security/advisories/GHSA-4qjq-q5mg-84g8)). One of its changes refuses archives that 0.5.0 loaded: an image saved by Docker 24 or earlier, with a layer shared between its images, has to be saved again with Docker 25 or later.
+
+### Security
+
+- **A scope could have Docker load images under names its policy never checked** (0.5.0 and earlier, on Docker's classic image store). `image.load` read only an archive's regular files, but the classic store extracts the archive's links too, so a manifest reached through a link was read by Docker and not by YorvoGate, and Docker tagged the names it gave, another scope's included. An archive with a link or special entry is now refused (`load.invalid`), so the names and blobs Docker reads are exactly those the policy checked. Docker 24 and earlier wrote a symlink for a layer shared between images: save such an image again with Docker 25 or later, which writes none. The containerd image store wasn't affected: it doesn't follow such a link.
+- **A scope could create a container that another scope also owned** (0.5.0 and earlier, where scopes' owner labels use different keys). Docker merges an image's labels into the container it creates, so a container made from an image labelled as another scope's carried both scopes' owner labels, and YorvoGate treated it as the creator's own. An object that a second scope's owner label also marks is now no scope's own, the same way everywhere, and `container.create` refuses an image whose own labels mark it as another scope's (`scope.object-not-own`). Deployments whose scopes share one owner-label key, such as Quire Server's, weren't affected.
+
 ### Added
 
-- SECURITY.md promises no legal action against good-faith security research, and lists the rules it must follow.
-
-### Fixed
-
-- `image.load` reads only regular files and directories from an archive; one that contains a link or special entry is refused, so the names and blobs Docker reads are exactly those the policy checked. Docker 24 and earlier wrote a symlink for a layer shared between images; save with Docker 25 or later, which writes none.
-- Ownership is decided the same way everywhere: an object a second scope's owner label also marks is not treated as this scope's own, and `container.create` refuses an image whose own labels mark it as another scope's (Docker merges an image's labels into the container it creates).
+- [SECURITY.md](https://github.com/yorvolabs/yorvogate/blob/v0.5.1-rc.1/SECURITY.md) promises no legal action against good-faith security research, and lists the rules it must follow.
 
 ## [0.5.0] - 2026-12-03
 
@@ -255,7 +259,8 @@ The first release.
 - **Every decision logged** as JSON; every refusal a Docker-style error that says why.
 - **Releases:** an image for x86_64 and arm64 (static, on distroless, as a user without privileges), with its SBOM and build provenance; reproducible binaries with signed checksums. The image of this release isn't signed: image signatures start with 0.2.0.
 
-[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v0.5.1-rc.1...HEAD
+[0.5.1-rc.1]: https://github.com/yorvolabs/yorvogate/compare/v0.5.0...v0.5.1-rc.1
 [0.5.0]: https://github.com/yorvolabs/yorvogate/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/yorvolabs/yorvogate/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/yorvolabs/yorvogate/compare/v0.2.2...v0.3.0
