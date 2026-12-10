@@ -247,7 +247,7 @@ func (s *scoped) container() (bool, error) {
 // owned tells whether a container is the scope's own: by its label, and never one of its builders
 // (whatever their labels, they're the orchestrator's).
 func (s *scoped) owned(c *object) bool {
-	return c != nil && s.scope.Owns(c.Labels) && !s.scope.Builds(c.Name)
+	return c != nil && s.scope.OwnsAlone(c.Labels) && !s.scope.Builds(c.Name)
 }
 
 // ownContainerID is the full ID of one of the scope's own containers, by any name or ID Docker knows
@@ -381,7 +381,7 @@ func (s *scoped) network() (string, error) {
 		return "", refuse(http.StatusNotFound, CodeNotFound, nowhere, nothingAllowed, "network %s not found", id)
 	}
 
-	if _, shared := s.scope.Networks[n.Name]; !shared && !s.scope.Owns(n.Labels) {
+	if _, shared := s.scope.Networks[n.Name]; !shared && !s.scope.OwnsAlone(n.Labels) {
 		return "", refuse(http.StatusNotFound, CodeNotFound, nowhere, nothingAllowed, "network %s not found", id)
 	}
 
@@ -399,7 +399,7 @@ func (s *scoped) volume() error {
 		return err
 	}
 
-	if v == nil || !s.scope.Owns(v.Labels) {
+	if v == nil || !s.scope.OwnsAlone(v.Labels) {
 		return refuse(http.StatusNotFound, CodeNotFound, nowhere, nothingAllowed, "get %s: no such volume", name)
 	}
 

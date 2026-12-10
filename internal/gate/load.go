@@ -364,9 +364,17 @@ func archiveNames(r io.Reader, bounds archiveBounds) ([]string, *contents, error
 			return nil, nil, fmt.Errorf("the archive's %s isn't one plain file", name)
 		}
 
-		// Only plain files hold content; a link or a folder holds none (one an index refers to
-		// is then missing)
-		if header.Typeflag != tar.TypeReg {
+		// Only a regular file or a directory. A docker save archive holds nothing else; a link,
+		// device or fifo entry could redirect a later entry to a path this check never recognized,
+		// so Docker would read names (and blobs) the check never saw. Docker 24 and earlier wrote a
+		// symlink for a layer.tar shared between layers; Docker 25 and later save without links, so
+		// re-saving the image with a current Docker produces an archive this accepts.
+		if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeDir {
+			return nil, nil, fmt.Errorf("the archive's %q is a link or special entry; save the image with Docker 25 or later, which writes none", header.Name)
+		}
+
+		// A directory holds no content of its own.
+		if header.Typeflag == tar.TypeDir {
 			continue
 		}
 

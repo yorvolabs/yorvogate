@@ -119,6 +119,7 @@ func (d *Docker) Volume(ctx context.Context, version, name string) (*object, err
 type image struct {
 	ID         resolvedID
 	Tags       []string
+	Labels     map[string]string
 	Containerd bool
 }
 
@@ -127,6 +128,11 @@ func (d *Docker) Image(ctx context.Context, version, ref string) (*image, error)
 	var answer struct {
 		ID       string `json:"Id"`
 		RepoTags []string
+		// The image's own labels, from its config. Docker merges these into a container it creates
+		// for keys the request leaves unset, so they decide the container's ownership too.
+		Config *struct {
+			Labels map[string]string
+		}
 		// Only the containerd store gives it (and only from API 1.48): the descriptor of what the ID
 		// names, whose digest is then the ID.
 		Descriptor *struct {
@@ -139,9 +145,15 @@ func (d *Docker) Image(ctx context.Context, version, ref string) (*image, error)
 		return nil, err
 	}
 
+	var labels map[string]string
+	if answer.Config != nil {
+		labels = answer.Config.Labels
+	}
+
 	return &image{
 		ID:         resolvedID(answer.ID),
 		Tags:       answer.RepoTags,
+		Labels:     labels,
 		Containerd: answer.Descriptor != nil && answer.Descriptor.Digest == answer.ID,
 	}, nil
 }

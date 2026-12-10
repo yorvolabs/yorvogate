@@ -8,6 +8,11 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 - SECURITY.md promises no legal action against good-faith security research, and lists the rules it must follow.
 
+### Fixed
+
+- `image.load` reads only regular files and directories from an archive; one that contains a link or special entry is refused, so the names and blobs Docker reads are exactly those the policy checked. Docker 24 and earlier wrote a symlink for a layer shared between images; save with Docker 25 or later, which writes none.
+- Ownership is decided the same way everywhere: an object a second scope's owner label also marks is not treated as this scope's own, and `container.create` refuses an image whose own labels mark it as another scope's (Docker merges an image's labels into the container it creates).
+
 ## [0.5.0] - 2026-12-03
 
 YorvoGate 0.5: agents and people. A listener can let a request that breaks its policy be asked of a person, who approves exactly that request on the admin socket; and a scope can end at a time its file gives, its objects removed. A scope's request for an API version Docker doesn't serve is refused with a reason of its own, and a release is now published only after its own image's binary passes the conformance suite on x86_64 and arm64. Two of its changes are breaking: before you update from 0.4, add `"version": 1` to every scope file, and run this release's `yorvogate check` on your configuration (below). Its notes include those of 0.5.0-rc.1, rc.2 and rc.3, which it replaces.

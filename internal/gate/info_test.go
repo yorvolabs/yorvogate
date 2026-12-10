@@ -37,7 +37,7 @@ func TestAScopesInfo(t *testing.T) {
 			"Swarm": {"LocalNodeState": "inactive"},
 			"Plugins": {"Volume": ["local"], "Network": ["bridge"], "Log": ["json-file", "local", "none"]},
 			"Runtimes": {"runc": {}},
-			"Containers": 2, "ContainersRunning": 1, "ContainersPaused": 0, "ContainersStopped": 1, "Images": 3
+			"Containers": 2, "ContainersRunning": 1, "ContainersPaused": 0, "ContainersStopped": 1, "Images": 4
 		}`,
 	} {
 		server := gate(t, d, listener)

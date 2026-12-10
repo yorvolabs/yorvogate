@@ -191,11 +191,14 @@ var (
 		"exec-dial-root":           {"entrypoint": "buildctl", "arguments": []string{"dial-stdio"}, "user": "0"},
 	}
 	images = []fakeImage{
-		{"sha256:" + strings.Repeat("1", 64), []string{"alpine:3.22"}},
-		{"sha256:" + strings.Repeat("2", 64), []string{"quire-sites/jane/php-prod:latest"}},
-		{"sha256:" + strings.Repeat("3", 64), []string{"quire-sites/blog/php-prod:latest"}},
-		{"sha256:" + strings.Repeat("4", 64), nil},                                               // a build's leftover, anyone's
-		{"sha256:" + strings.Repeat("5", 64), []string{"busybox:1", "quire-sites/blog/tools:1"}}, // shared, also tagged by blog
+		{"sha256:" + strings.Repeat("1", 64), []string{"alpine:3.22"}, nil},
+		{"sha256:" + strings.Repeat("2", 64), []string{"quire-sites/jane/php-prod:latest"}, map[string]string{"com.docker.compose.project": "jane"}},
+		{"sha256:" + strings.Repeat("3", 64), []string{"quire-sites/blog/php-prod:latest"}, nil},
+		{"sha256:" + strings.Repeat("4", 64), nil, nil},                                               // a build's leftover, anyone's
+		{"sha256:" + strings.Repeat("5", 64), []string{"busybox:1", "quire-sites/blog/tools:1"}, nil}, // shared, also tagged by blog
+		// A name jane may see, but the image's own config labels mark it the nested scope's (Docker
+		// would merge them into a container jane creates from it).
+		{"sha256:" + strings.Repeat("6", 64), []string{"quire-sites/jane/tool:1"}, map[string]string{"com.docker.compose.project": "jane-blog"}},
 	}
 
 	inspection   = regexp.MustCompile(`^/v[0-9.]+/(containers|networks|volumes|exec)/([^/]+)(/json)?$`)
@@ -216,8 +219,9 @@ func digests(tags []string) []string {
 }
 
 type fakeImage struct {
-	id   string
-	tags []string
+	id     string
+	tags   []string
+	labels map[string]string
 }
 
 func findImage(ref string) *fakeImage {
@@ -509,7 +513,7 @@ func (d *docker) inspect(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		answer := map[string]any{"Id": img.id, "RepoTags": img.tags}
+		answer := map[string]any{"Id": img.id, "RepoTags": img.tags, "Config": map[string]any{"Labels": img.labels}}
 		if !classic {
 			digest := img.id
 			if otherDescriptor {

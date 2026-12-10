@@ -299,7 +299,7 @@ func removableBy(s *scope.Scope, kind string, o listed) bool {
 		named = s.NamesContainer(o.Name)
 	}
 
-	return (&scoped{scope: s}).owned(&object{ID: resolvedID(o.ID), Name: o.Name, Labels: o.Labels}) && !s.OwnedByAnother(o.Labels) && named
+	return (&scoped{scope: s}).owned(&object{ID: resolvedID(o.ID), Name: o.Name, Labels: o.Labels}) && named
 }
 
 // removalVersion is the API version a removal asks Docker with: the newest both serve.

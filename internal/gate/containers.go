@@ -103,6 +103,13 @@ func (s *scoped) createContainer(body []byte) ([]byte, error) {
 		return nil, err
 	}
 
+	// Docker merges the image's own labels into the container for keys the request left unset, so an
+	// image another scope's owner label marks would make the container that scope's too. The request
+	// body alone can't show this: the labels come from the image's config, at its pinned ID.
+	if s.scope.OwnedByAnother(img.Labels) {
+		return nil, refuse(http.StatusForbidden, CodeObjectNotOwn, at(inBody, "Image"), nothingAllowed, "container.create: its image's labels mark it as another scope's")
+	}
+
 	// And it runs that image: a name moved after the check doesn't change what it runs.
 	req.Config.Image = pinned(req.Config.Image, img)
 
@@ -467,7 +474,7 @@ func (s *scoped) volumeSource(source string) error {
 		return err
 	}
 
-	if v != nil && !s.scope.Owns(v.Labels) {
+	if v != nil && !s.scope.OwnsAlone(v.Labels) {
 		return fmt.Errorf("the volume %q isn't its own", source)
 	}
 
@@ -608,7 +615,7 @@ func (s *scoped) endpoint(name string, e *network.EndpointSettings, named where,
 		return
 	}
 
-	if n == nil || !s.scope.Owns(n.Labels) {
+	if n == nil || !s.scope.OwnsAlone(n.Labels) {
 		add(CodeObjectNotOwn, named, s.joinable(), "the network %s isn't one of its own, nor a shared one it may join", name)
 
 		return

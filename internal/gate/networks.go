@@ -95,7 +95,7 @@ func (s *scoped) ownNetwork() error {
 		return err
 	}
 
-	if n == nil || !s.scope.Owns(n.Labels) {
+	if n == nil || !s.scope.OwnsAlone(n.Labels) {
 		return refuse(http.StatusNotFound, CodeNotFound, nowhere, nothingAllowed, "network %s not found", id)
 	}
 

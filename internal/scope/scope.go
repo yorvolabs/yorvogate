@@ -751,6 +751,14 @@ func (s *Scope) Owns(labels map[string]string) bool {
 	return ok && value == s.Owner.Value
 }
 
+// OwnsAlone tells whether labels mark an object as this scope's and no other scope's. Docker merges
+// an image's labels into a container it creates, so an object may carry this scope's owner label and
+// another scope's at once (scopes may use different owner keys); having its own label is not enough
+// to act on it. Every place that decides access from an object's labels uses this, not Owns.
+func (s *Scope) OwnsAlone(labels map[string]string) bool {
+	return s.Owns(labels) && !s.OwnedByAnother(labels)
+}
+
 // OwnedByAnother tells whether labels mark an object as another scope's, on any listener: a scope may
 // label what it creates as its own only. (Scopes may use different owner labels, so having its own is
 // no proof.) A scope whose file isn't valid now still owns its label here.
