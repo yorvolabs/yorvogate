@@ -4,6 +4,10 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [0.5.1-rc.2] - 2026-12-11
+
+A second release candidate of 0.5.1: the same gate code as rc.1, built with Go 1.27.5, which fixes flaws in Go's standard library (below). It isn't for production. 0.5.1's two security fixes and what they refuse are in [0.5.1-rc.1's notes](https://github.com/yorvolabs/yorvogate/releases/tag/v0.5.1-rc.1): read them before you update.
+
 ### Security
 
 - **Built with Go 1.27.5** (0.5.0 and 0.5.1-rc.1 were built with Go 1.27.4). It fixes five flaws in Go's standard library on paths YorvoGate's code calls: excessive CPU in `httputil.ReverseProxy` forwarding many trailers ([GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052)) and in IDNA processing ([GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051)), an HTTP/2 connection through an HTTPS proxy pooled under its target's authority ([GO-2026-7049](https://pkg.go.dev/vuln/GO-2026-7049)), excessive memory from JSON decoding errors ([GO-2026-7038](https://pkg.go.dev/vuln/GO-2026-7038)), and excessive allocations in media-type parsing ([GO-2026-7037](https://pkg.go.dev/vuln/GO-2026-7037)). Nothing YorvoGate allows, refuses or reads changes.
@@ -263,7 +267,8 @@ The first release.
 - **Every decision logged** as JSON; every refusal a Docker-style error that says why.
 - **Releases:** an image for x86_64 and arm64 (static, on distroless, as a user without privileges), with its SBOM and build provenance; reproducible binaries with signed checksums. The image of this release isn't signed: image signatures start with 0.2.0.
 
-[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v0.5.1-rc.1...HEAD
+[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v0.5.1-rc.2...HEAD
+[0.5.1-rc.2]: https://github.com/yorvolabs/yorvogate/compare/v0.5.1-rc.1...v0.5.1-rc.2
 [0.5.1-rc.1]: https://github.com/yorvolabs/yorvogate/compare/v0.5.0...v0.5.1-rc.1
 [0.5.0]: https://github.com/yorvolabs/yorvogate/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/yorvolabs/yorvogate/compare/v0.3.0...v0.4.0
