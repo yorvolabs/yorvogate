@@ -4,6 +4,10 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Security
+
+- **Built with Go 1.27.5** (0.5.0 and 0.5.1-rc.1 were built with Go 1.27.4). It fixes five flaws in Go's standard library on paths YorvoGate's code calls: excessive CPU in `httputil.ReverseProxy` forwarding many trailers ([GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052)) and in IDNA processing ([GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051)), an HTTP/2 connection through an HTTPS proxy pooled under its target's authority ([GO-2026-7049](https://pkg.go.dev/vuln/GO-2026-7049)), excessive memory from JSON decoding errors ([GO-2026-7038](https://pkg.go.dev/vuln/GO-2026-7038)), and excessive allocations in media-type parsing ([GO-2026-7037](https://pkg.go.dev/vuln/GO-2026-7037)). Nothing YorvoGate allows, refuses or reads changes.
+
 ## [0.5.1-rc.1] - 2026-12-10
 
 A release candidate of 0.5.1, to try its two security fixes on real hosts before 0.5.1. It isn't for production. It fixes security flaws in 0.5.0 and earlier (below, and the advisory [GHSA-4qjq-q5mg-84g8](https://github.com/yorvolabs/yorvogate/security/advisories/GHSA-4qjq-q5mg-84g8)). One of its changes refuses archives that 0.5.0 loaded: an image saved by Docker 24 or earlier, with a layer shared between its images, has to be saved again with Docker 25 or later.

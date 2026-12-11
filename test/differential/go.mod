@@ -3,7 +3,7 @@
 // govulncheck or its SBOM. moby is pinned at the commit of the Engine CI installs (README.md).
 module github.com/yorvolabs/yorvogate/test/differential
 
-go 1.27.4
+go 1.27.5
 
 replace github.com/yorvolabs/yorvogate => ../..
 
