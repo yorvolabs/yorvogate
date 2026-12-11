@@ -3,4 +3,4 @@
 // YorvoGate's never runs it.
 module github.com/yorvolabs/yorvogate/test/bench
 
-go 1.27.4
+go 1.27.5

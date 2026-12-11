@@ -2,4 +2,4 @@
 // Its own module, standard library only, so `go test ./...` of YorvoGate's never runs it.
 module github.com/yorvolabs/yorvogate/test/load
 
-go 1.27.4
+go 1.27.5
