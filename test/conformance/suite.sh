@@ -512,9 +512,13 @@ sleep 1
 say "== A scope removed ends its streams"
 # An exec's stream begun before blog's file goes ends when it goes; jane's goes on. On a token
 # listener as on a scope's socket.
-# alive PID: running (an exited one not yet reaped is a zombie, and kill -0 still finds it)
+# alive PID: running (an exited one not yet reaped is a zombie, and kill -0 still finds it). The stat
+# file is read once: the process can be reaped between a check that the file exists and its read.
 alive() {
-	[ -r "/proc/$1/stat" ] && ! sed 's/^.*) //' "/proc/$1/stat" | grep -q '^Z'
+	stat=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
+	case ${stat##*") "} in
+	Z*) return 1 ;;
+	esac
 }
 # gone PID: it ends within 10 seconds
 gone() {
