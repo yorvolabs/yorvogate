@@ -682,6 +682,12 @@ func gateAndDefaults(t testing.TB, d *docker, listener string, log *slog.Logger)
 		t.Fatal(err)
 	}
 
+	// A scope whose owner label has another key than the others', so an object can carry both
+	// (ownership_sites_test.go).
+	if err := os.WriteFile(filepath.Join(scopes, "ci.json"), []byte(ciScope), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	c, err := config.Parse([]byte(`
 version: 1
 upstream: unix://` + d.socket + `
