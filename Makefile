@@ -64,6 +64,7 @@ fuzz:
 	go test -run '^$$' -fuzz '^FuzzCreateContainer$$' -fuzztime $(FUZZTIME) ./internal/gate
 	go test -run '^$$' -fuzz '^FuzzListFilters$$' -fuzztime $(FUZZTIME) ./internal/gate
 	go test -run '^$$' -fuzz '^FuzzArchiveNames$$' -fuzztime $(FUZZTIME) ./internal/gate
+	go test -run '^$$' -fuzz '^FuzzListEntries$$' -fuzztime $(FUZZTIME) ./internal/gate
 
 # Mutation testing: each package's tests must kill at least EFFICACY % of the mutants they cover.
 # gremlins v0.5.1's --threshold-efficacy does not fail the run, so the floor is enforced here by

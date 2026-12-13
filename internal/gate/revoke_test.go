@@ -5,10 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"strings"
@@ -286,5 +288,68 @@ func TestStreamsAreLoggedOpenAndClosed(t *testing.T) {
 	closed = lines.waitFor(t, func(l map[string]any) bool { return l["msg"] == "stream closed" && l["scope"] == "blog" })
 	if closed["by"] != "ended" || closed["bytes_in"].(float64) < 5 || closed["bytes_out"].(float64) < 5 || closed["duration_ms"].(float64) <= 0 {
 		t.Errorf("blog's: %v", closed)
+	}
+}
+
+// What's written to an ended request's client has little time left, and that's the request's alone:
+// answered in time, its connection serves the next one, later.
+func TestAnEndedRequestsConnectionServesTheNext(t *testing.T) {
+	old := endedWrite
+	endedWrite = 300 * time.Millisecond
+
+	t.Cleanup(func() { endedWrite = old })
+
+	d := startDocker(t)
+	d.hold = make(chan struct{})
+	server, g, scopes := tokenGate(t, d)
+	client := &http.Client{Transport: &http.Transport{MaxConnsPerHost: 1}}
+
+	list := func(tok string, reused *bool) (int, error) {
+		ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{GotConn: func(c httptrace.GotConnInfo) { *reused = c.Reused }})
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1.56/containers/json", nil)
+		req.Header.Set(ScopeHeader, "jane")
+		req.Header.Set(TokenHeader, tok)
+
+		res, err := client.Do(req)
+		if err != nil {
+			return 0, err
+		}
+		defer res.Body.Close()
+
+		_, err = io.Copy(io.Discard, res.Body)
+
+		return res.StatusCode, err
+	}
+
+	const next = "another-token-0123456789abcdef0123"
+
+	answered := make(chan error, 1)
+	go func() {
+		var reused bool
+
+		status, err := list(token, &reused)
+		if err == nil && status != http.StatusBadGateway {
+			err = fmt.Errorf("answered %d", status)
+		}
+		answered <- err
+	}()
+
+	for deadline := time.Now().Add(5 * time.Second); d.holding.Load() == 0 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+
+	writeScope(t, scopes, "jane", tokenScope("jane", next))
+	revoke(t, g)
+
+	if err := <-answered; err != nil {
+		t.Fatalf("the ended request: %v", err)
+	}
+
+	close(d.hold)
+	time.Sleep(2 * endedWrite)
+
+	var reused bool
+	if status, err := list(next, &reused); err != nil || status != http.StatusOK || !reused {
+		t.Errorf("the connection's next request: %d %v, reused %v", status, err, reused)
 	}
 }

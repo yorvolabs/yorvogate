@@ -111,7 +111,8 @@ func TestWhatTwoScopesLabelsMarkIsNoScopesOwn(t *testing.T) {
 
 // Access is never decided by Owns, which only says an object has the scope's label: outside ownLabels
 // (which checks another scope's label itself) this package calls OwnsAlone. And each function that
-// does is one of ownershipSites, so a new one needs its request there.
+// does is one of ownershipSites, so a new one needs its request there, or one that filters a list of
+// Docker's (lists_test.go).
 func TestOwnershipIsDecidedByOwnsAlone(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -155,7 +156,7 @@ func TestOwnershipIsDecidedByOwnsAlone(t *testing.T) {
 		t.Errorf("Owns is used in %v, not in ownLabels only: decide access with OwnsAlone", got)
 	}
 
-	tested := map[string]bool{}
+	tested := map[string]bool{"ownList": true, "counts": true}
 	for _, c := range ownershipSites {
 		tested[c.site] = true
 	}

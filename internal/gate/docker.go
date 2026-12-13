@@ -1,8 +1,10 @@
 package gate
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -19,7 +21,9 @@ import (
 // objects, where its file asks for it and its listener allows it (removal.go).
 type Docker struct {
 	client *http.Client
-	host   hostPlatform
+	// Reads lists, which have no time limit as a whole (listStall)
+	lists *http.Client
+	host  hostPlatform
 	// Told when Docker didn't answer a lookup, and why (a gate's: Docker's defaults are read again
 	// before anything is forwarded, when it's Docker that's down)
 	onDown func(error)
@@ -29,15 +33,17 @@ type Docker struct {
 func NewDocker(socket string) *Docker {
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 
-	return &Docker{client: &http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return dialer.DialContext(ctx, "unix", socket)
-			},
-			MaxIdleConns: 8,
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "unix", socket)
 		},
-	}}
+		MaxIdleConns: 8,
+	}
+
+	return &Docker{
+		client: &http.Client{Timeout: 30 * time.Second, Transport: transport},
+		lists:  &http.Client{Transport: transport},
+	}
 }
 
 // resolvedID is an object's full ID (a volume's name), as Docker answered it to YorvoGate's own
@@ -140,10 +146,16 @@ func (d *Docker) Image(ctx context.Context, version, ref string) (*image, error)
 		}
 	}
 
-	found, err := d.get(ctx, version, "/images/"+url.PathEscape(ref)+"/json", &answer)
+	found, err := d.fetchWithin(ctx, version, "/images/"+url.PathEscape(ref)+"/json", maxImage, &answer)
+	if errors.Is(err, errAnswerTooLarge) {
+		return nil, answerTooLarge("the image %s is described in over %d bytes (its labels, its environment): YorvoGate doesn't use an image that large", cut(ref, 128), maxImage)
+	}
+
 	if !found || err != nil {
 		return nil, err
 	}
+
+	foundObject(ctx)
 
 	var labels map[string]string
 	if answer.Config != nil {
@@ -186,8 +198,17 @@ func (d *Docker) get(ctx context.Context, version, path string, into any) (bool,
 	return found, err
 }
 
-// fetch reads one of Docker's answers; false when it's a 404.
+// fetch reads one of Docker's answers; false when it's a 404. An object may be as large as its entry
+// in a list (maxEntry). A large one is read with the slot of the decision it's for, which keeps it
+// until it has decided (the gate's own lookups have none).
 func (d *Docker) fetch(ctx context.Context, version, path string, into any) (bool, error) {
+	return d.fetchWithin(ctx, version, path, maxEntry, into)
+}
+
+// errAnswerTooLarge is a lookup's: Docker's answer is over the bound.
+var errAnswerTooLarge = errors.New("it's larger than YorvoGate reads")
+
+func (d *Docker) fetchWithin(ctx context.Context, version, path string, bound int64, into any) (bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/v"+version+path, nil)
 	if err != nil {
 		return false, err
@@ -214,83 +235,182 @@ func (d *Docker) fetch(ctx context.Context, version, path string, into any) (boo
 		return false, fmt.Errorf("asking Docker %s: %s", path, res.Status)
 	}
 
-	if err := json.NewDecoder(io.LimitReader(res.Body, 16<<20)).Decode(into); err != nil {
+	body := &io.LimitedReader{R: res.Body, N: bound}
+
+	var head bytes.Buffer
+	if _, err := io.CopyN(&head, body, min(largeEntry+1, bound)); err != nil && err != io.EOF {
+		return false, fmt.Errorf("the answer of Docker to %s: %w", path, err)
+	}
+
+	if head.Len() > largeEntry {
+		slot, _ := ctx.Value(lookupKey{}).(*largeSlot)
+		if err := slot.keep(ctx); err != nil {
+			return false, err
+		}
+	}
+
+	if err := json.NewDecoder(io.MultiReader(&head, body)).Decode(into); err != nil {
+		if body.N == 0 {
+			return false, fmt.Errorf("the answer of Docker to %s: %w (%d bytes)", path, errAnswerTooLarge, bound)
+		}
+
 		return false, fmt.Errorf("the answer of Docker to %s: %w", path, err)
 	}
 
 	return true, nil
 }
 
-// listed is an object a removal lists: its ID (a volume's name), its name and its labels.
+// listed is an object of a list: its ID (a volume's name), its name (a container's first) and labels;
+// a container's names and state too.
 type listed struct {
 	ID     string
 	Name   string
 	Labels map[string]string
+	Names  []string
+	State  string
 }
 
-// labeled lists the containers (all of them, stopped included), networks or volumes that carry a
-// label, as Docker filters them.
-func (d *Docker) labeled(ctx context.Context, version, kind, key, value string) ([]listed, error) {
+// labeled gives each the containers (all of them, stopped included), networks or volumes that carry a
+// label, one by one, as Docker filters them. Nothing is kept of one once each returns. A large one is
+// read with the slot of the scope that asks (nil for what the gate does itself).
+func (d *Docker) labeled(ctx context.Context, version, kind, key, value string, large *largeSlot, each func(listed)) error {
 	filter, err := json.Marshal(map[string][]string{"label": {key + "=" + value}})
 	if err != nil {
-		return nil, err
+		return err
 	}
 
-	query := "filters=" + url.QueryEscape(string(filter))
+	return d.list(ctx, version, kind, string(filter), large, each)
+}
 
-	var found []listed
+// list gives each every container (stopped included), network or volume the filters match, one by one.
+func (d *Docker) list(ctx context.Context, version, kind, filters string, large *largeSlot, each func(listed)) error {
+	query := ""
+	if filters != "" {
+		query = "&filters=" + url.QueryEscape(filters)
+	}
+
+	one := func(raw json.RawMessage) error {
+		var o struct {
+			ID     string `json:"Id"`
+			Name   string
+			Names  []string
+			State  string
+			Labels map[string]string
+		}
+		if err := json.Unmarshal(raw, &o); err != nil {
+			return err
+		}
+
+		l := listed{ID: o.ID, Name: o.Name, Labels: o.Labels, Names: o.Names, State: o.State}
+
+		switch kind {
+		case "container":
+			if l.Name = ""; len(o.Names) > 0 {
+				l.Name = strings.TrimPrefix(o.Names[0], "/")
+			}
+		case "volume":
+			l.ID = o.Name
+		}
+
+		each(l)
+
+		return nil
+	}
 
 	switch kind {
 	case "container":
-		var answer []struct {
-			ID     string `json:"Id"`
-			Names  []string
-			Labels map[string]string
-		}
-		if _, err := d.fetch(ctx, version, "/containers/json?all=1&"+query, &answer); err != nil {
-			return nil, err
-		}
-
-		for _, c := range answer {
-			name := ""
-			if len(c.Names) > 0 {
-				name = strings.TrimPrefix(c.Names[0], "/")
-			}
-
-			found = append(found, listed{ID: c.ID, Name: name, Labels: c.Labels})
-		}
+		return d.entries(ctx, version, "/containers/json?all=1"+query, kind, large, one)
 	case "network":
-		var answer []struct {
-			ID     string `json:"Id"`
-			Name   string
-			Labels map[string]string
-		}
-		if _, err := d.fetch(ctx, version, "/networks?"+query, &answer); err != nil {
-			return nil, err
-		}
-
-		for _, n := range answer {
-			found = append(found, listed{ID: n.ID, Name: n.Name, Labels: n.Labels})
-		}
+		return d.entries(ctx, version, "/networks?"+strings.TrimPrefix(query, "&"), kind, large, one)
 	case "volume":
-		var answer struct {
-			Volumes []struct {
-				Name   string
-				Labels map[string]string
-			}
-		}
-		if _, err := d.fetch(ctx, version, "/volumes?"+query, &answer); err != nil {
-			return nil, err
-		}
-
-		for _, v := range answer.Volumes {
-			found = append(found, listed{ID: v.Name, Name: v.Name, Labels: v.Labels})
-		}
-	default:
-		return nil, fmt.Errorf("no such kind: %s", kind)
+		return d.entries(ctx, version, "/volumes?"+strings.TrimPrefix(query, "&"), kind, large, one)
 	}
 
-	return found, nil
+	return fmt.Errorf("no such kind: %s", kind)
+}
+
+// listStall is how long Docker may send nothing of a list. A list has no time limit as a whole: a long
+// one is slow, not refused.
+var listStall = 30 * time.Second
+
+// entries gives each the entries of one of Docker's lists, as they're read.
+func (d *Docker) entries(ctx context.Context, version, path, kind string, large *largeSlot, each func(json.RawMessage) error) error {
+	return d.reading(ctx, version, path, func(r io.Reader) error {
+		l := newListReader(ctx, r, kind, maxEntry, failsList, large)
+
+		if kind == "volume" {
+			return l.volumes(func(string) error {
+				_, err := l.list(each)
+
+				return err
+			}, func(string, json.RawMessage) error { return nil })
+		}
+
+		_, err := l.list(each)
+
+		return err
+	})
+}
+
+// reading has read read one of Docker's lists as it comes.
+func (d *Docker) reading(ctx context.Context, version, path string, read func(io.Reader) error) error {
+	reading, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	stall := time.AfterFunc(listStall, cancel)
+	defer stall.Stop()
+
+	req, err := http.NewRequestWithContext(reading, http.MethodGet, "http://docker/v"+version+path, nil)
+	if err != nil {
+		return err
+	}
+
+	req.Header.Set("User-Agent", "yorvogate")
+
+	res, err := d.lists.Do(req)
+	if err != nil {
+		if d.onDown != nil && ctx.Err() == nil {
+			d.onDown(err)
+		}
+
+		return fmt.Errorf("asking Docker: %w", err)
+	}
+	defer res.Body.Close()
+
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("asking Docker %s: %s", path, res.Status)
+	}
+
+	// Docker's silence alone counts: not the time what's read takes to be used, or to wait for its slot
+	stall.Stop()
+
+	err = read(readerFunc(func(p []byte) (int, error) {
+		stall.Reset(listStall)
+		defer stall.Stop()
+
+		return res.Body.Read(p)
+	}))
+	if err != nil {
+		return fmt.Errorf("the answer of Docker to %s: %w", path, err)
+	}
+
+	return nil
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// labels are an object's labels now; false when it's gone.
+func (d *Docker) labels(ctx context.Context, version, kind, id string) (map[string]string, bool, error) {
+	lookup := map[string]func(context.Context, string, string) (*object, error){"container": d.Container, "network": d.Network, "volume": d.Volume}[kind]
+
+	o, err := lookup(ctx, version, id)
+	if err != nil || o == nil {
+		return nil, false, err
+	}
+
+	return o.Labels, true, nil
 }
 
 // remove removes a container (stopped first, as docker stop does, then removed with its anonymous

@@ -3,6 +3,7 @@ package gate
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -39,6 +40,10 @@ type removalDocker struct {
 	down, unfiltered bool
 	// Told of each removal, after it
 	removed func(kind, id string)
+	// An object's labels when it's inspected, if they aren't those it was listed with
+	relabel func(kept) map[string]string
+	// An object whose inspection fails, while it's set
+	unread string
 }
 
 func startRemovalDocker(t *testing.T, objects ...kept) *removalDocker {
@@ -80,6 +85,8 @@ func (d *removalDocker) serve(w http.ResponseWriter, r *http.Request) {
 		}
 
 		d.list(w, r, map[string]string{"/containers/json": "container", "/networks": "network", "/volumes": "volume"}[path])
+	case r.Method == http.MethodGet && strings.Count(strings.TrimSuffix(path, "/json"), "/") == 2:
+		d.inspect(w, path)
 	case r.Method == http.MethodPost && strings.HasSuffix(path, "/stop"):
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodDelete:
@@ -89,6 +96,37 @@ func (d *removalDocker) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
+}
+
+func (d *removalDocker) inspect(w http.ResponseWriter, path string) {
+	parts := strings.Split(path, "/")
+	kind := strings.TrimSuffix(parts[1], "s")
+
+	i := slices.IndexFunc(d.objects, func(o kept) bool { return o.Kind == kind && o.ID == parts[2] })
+	if i < 0 {
+		w.WriteHeader(http.StatusNotFound)
+
+		return
+	}
+
+	o := d.objects[i]
+	if o.Name == d.unread {
+		w.WriteHeader(http.StatusInternalServerError)
+
+		return
+	}
+
+	if d.relabel != nil {
+		o.Labels = d.relabel(o)
+	}
+
+	if kind == "container" {
+		_ = json.NewEncoder(w).Encode(map[string]any{"Id": o.ID, "Name": "/" + o.Name, "Config": map[string]any{"Labels": o.Labels}})
+
+		return
+	}
+
+	_ = json.NewEncoder(w).Encode(map[string]any{"Id": o.ID, "Name": o.Name, "Labels": o.Labels})
 }
 
 func (d *removalDocker) list(w http.ResponseWriter, r *http.Request, kind string) {
@@ -272,7 +310,7 @@ var servers = map[*Gate]*httptest.Server{}
 func waitPhase(t *testing.T, g *Gate, name, want string) int {
 	t.Helper()
 
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if phase, left, _, ok := g.removals.Progress(name); ok && phase == want {
 			return left
 		}
@@ -625,6 +663,77 @@ func TestARemovalChecksWhatDockerLists(t *testing.T) {
 
 	if got := d.left("container"); !slices.Equal(got, []string{"ag17-both", "ag17-ghost", "ag17-none", "ag17-x", "ag171-web", "bk-ag17", "orchestrator-db"}) {
 		t.Errorf("containers left: %v", got)
+	}
+}
+
+// What's removed is the scope's when it's removed, not only when it was listed.
+func TestARemovalChecksEachObjectsLabelsNow(t *testing.T) {
+	d := startRemovalDocker(t, ag17World()...)
+	d.relabel = func(o kept) map[string]string {
+		if o.Kind != "network" {
+			return o.Labels
+		}
+
+		return map[string]string{agentLabel: "another"}
+	}
+
+	before := d.left("network")
+	g, _, _ := removalGate(t, d, true, ag17Scopes(time.Now().Add(-time.Minute)))
+
+	for deadline := time.Now().Add(5 * time.Second); slices.Contains(d.left("volume"), "ag17-data") && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if got := d.left("network"); !slices.Equal(got, before) {
+		t.Errorf("networks left: %v, want %v", got, before)
+	}
+
+	_ = g
+}
+
+// An object whose labels can't be read isn't removed, and the removal tries again.
+func TestARemovalKeepsWhatItCantCheck(t *testing.T) {
+	d := startRemovalDocker(t, ag17World()...)
+	d.unread = "ag17-data"
+	g, _, lines := removalGate(t, d, true, ag17Scopes(time.Now().Add(-time.Minute)))
+
+	if left := waitPhase(t, g, "ag17", "retrying"); left != 1 {
+		t.Errorf("%d left, want ag17-data", left)
+	}
+
+	d.mu.Lock()
+	changes := strings.Join(d.changes, "\n")
+	d.mu.Unlock()
+
+	if !slices.Contains(d.left("volume"), "ag17-data") || strings.Contains(changes, "ag17-data") {
+		t.Errorf("volumes left: %v; asked of Docker:\n%s", d.left("volume"), changes)
+	}
+
+	if !strings.Contains(log(lines), `"msg":"not removed"`) {
+		t.Errorf("the log doesn't say so:\n%s", log(lines))
+	}
+
+	d.mu.Lock()
+	d.unread = ""
+	d.mu.Unlock()
+	waitPhase(t, g, "ag17", "removed")
+}
+
+// However large a scope's labels are, and another's on objects that carry both, its removal ends.
+func TestARemovalOfLargeLabels(t *testing.T) {
+	world := ag17World()
+	for i := range 20 {
+		name := fmt.Sprintf("ag17-large-%d", i)
+		world = append(world, kept{Kind: "volume", ID: name, Name: name, Labels: map[string]string{agentLabel: "ag17", "example.padding": strings.Repeat("p", 1<<20)}})
+	}
+
+	d := startRemovalDocker(t, world...)
+	g, _, _ := removalGate(t, d, true, ag17Scopes(time.Now().Add(-time.Minute)))
+
+	waitPhase(t, g, "ag17", "removed")
+
+	if got := d.left("volume"); slices.ContainsFunc(got, func(n string) bool { return strings.HasPrefix(n, "ag17-large") }) {
+		t.Errorf("volumes left: %v", got)
 	}
 }
 

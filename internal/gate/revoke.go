@@ -33,15 +33,37 @@ type stream struct {
 	uidKnown bool
 	// A client certificate's stream (an mTLS listener): what it was taken with
 	cert *credential
-	end  func()
+	// Ends its context, and so what it has Docker do
+	cancel func()
+	// Its connection's write deadline (nil without one, in a test)
+	deadline func(time.Time) error
+}
+
+// endedWrite is how long what's written to the client of an ended request may still take: enough for
+// one that reads to get why, and no more for one that doesn't. Without it, a write to a client that
+// doesn't read lasts as long as its connection, and so does what's held for it.
+var endedWrite = time.Second
+
+// end ends the request, before it's answered. The server lifts the deadline once it is, so the
+// connection's next request isn't held to it.
+func (st *stream) end() {
+	st.cancel()
+
+	if st.deadline != nil {
+		_ = st.deadline(time.Now().Add(endedWrite))
+	}
 }
 
 // track gives the request to forward, ended at once if its allowance goes, and what to call once
 // it's answered. allowed is its scope, nil on a trusted listener.
 func (s *streams) track(store *scope.Store, files *TLSFiles, allowed *scope.Scope, token string, r *http.Request) (*http.Request, func()) {
 	ctx, cancel := context.WithCancelCause(r.Context())
-	st := &stream{end: func() { cancel(errRevoked) }, token: token}
+	st := &stream{cancel: func() { cancel(errRevoked) }, token: token}
 	st.uid, st.uidKnown = peerOf(r.Context())
+
+	if rc, ok := r.Context().Value(controllerKey{}).(*http.ResponseController); ok {
+		st.deadline = rc.SetWriteDeadline
+	}
 
 	if allowed != nil {
 		st.scope = allowed.Name

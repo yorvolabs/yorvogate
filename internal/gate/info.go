@@ -2,7 +2,6 @@ package gate
 
 import (
 	"encoding/json"
-	"net/url"
 	"slices"
 	"strings"
 )
@@ -84,7 +83,7 @@ func (s *scoped) info(body []byte) ([]byte, error) {
 		answer[k], _ = json.Marshal(v)
 	}
 
-	return json.Marshal(answer)
+	return encodeJSON(answer)
 }
 
 // securityOptions are /info's, each with its name, and its profile only when that's Docker's own
@@ -111,22 +110,17 @@ func securityOptions(raw json.RawMessage) []string {
 
 // counts are the scope's own containers, by state, and the images it may see.
 func (s *scoped) counts() (map[string]int, error) {
-	filters, _ := json.Marshal(map[string][]string{"label": {s.scope.Owner.Key + "=" + s.scope.Owner.Value}})
-
-	var containers []struct {
-		Names []string
-		State string
-	}
-	if _, err := s.docker.fetch(s.ctx, s.version, "/containers/json?all=1&filters="+url.QueryEscape(string(filters)), &containers); err != nil {
-		return nil, err
-	}
-
 	counts := map[string]int{"Containers": 0, "ContainersRunning": 0, "ContainersPaused": 0, "ContainersStopped": 0, "Images": 0}
 
-	for _, c := range containers {
+	err := s.docker.labeled(s.ctx, s.version, "container", s.scope.Owner.Key, s.scope.Owner.Value, s.large, func(c listed) {
+		// Docker gives every one with the scope's label, another scope's beside it or not
+		if !s.scope.OwnsAlone(c.Labels) {
+			return
+		}
+
 		// A builder is the orchestrator's, whatever its labels
 		if slices.ContainsFunc(c.Names, func(n string) bool { return s.scope.Builds(strings.TrimPrefix(n, "/")) }) {
-			continue
+			return
 		}
 
 		counts["Containers"]++
@@ -139,17 +133,13 @@ func (s *scoped) counts() (map[string]int, error) {
 		default:
 			counts["ContainersStopped"]++
 		}
-	}
-
-	var images []struct{ RepoTags []string }
-	if _, err := s.docker.fetch(s.ctx, s.version, "/images/json", &images); err != nil {
+	})
+	if err != nil {
 		return nil, err
 	}
 
-	for _, img := range images {
-		if len(s.visible(img.RepoTags)) > 0 {
-			counts["Images"]++
-		}
+	if counts["Images"], err = s.countImages(); err != nil {
+		return nil, err
 	}
 
 	return counts, nil
@@ -179,13 +169,13 @@ func (s *scoped) versionAnswer(body []byte) ([]byte, error) {
 		_ = json.Unmarshal(c["Details"], &details)
 
 		engine := keep(c, []string{"Name", "Version"})
-		engine["Details"], _ = json.Marshal(keep(details, versionFields))
+		engine["Details"], _ = encodeJSON(keep(details, versionFields))
 		engines = append(engines, engine)
 	}
 
-	answer["Components"], _ = json.Marshal(engines)
+	answer["Components"], _ = encodeJSON(engines)
 
-	return json.Marshal(answer)
+	return encodeJSON(answer)
 }
 
 // infoOfItsOwn and versionOfItsOwn: Docker's answers, filtered.

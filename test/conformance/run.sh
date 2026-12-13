@@ -62,4 +62,12 @@ docker run --rm --label org.yorvolabs.project=yorvogate -e GITHUB_ACTIONS \
 	-v "$PWD/test/conformance/out:/out" \
 	docker:29.10.0-cli@sha256:34507eb5069d8be82c95dd3b6987d4250fd5fee49b82e2509b7d7a7030740d6d \
 	sh /conformance/escapes.sh || status=1
+# Then what two scopes' owner labels mark, when scopes use different ones: listed and pruned by neither
+docker run --rm --label org.yorvolabs.project=yorvogate -e GITHUB_ACTIONS \
+	-v /var/run/docker.sock:/var/run/docker.sock \
+	-v "$PWD/bin:/yorvogate:ro" \
+	-v "$PWD/test/conformance:/conformance:ro" \
+	-v "$PWD/test/conformance/out:/out" \
+	docker:29.10.0-cli@sha256:34507eb5069d8be82c95dd3b6987d4250fd5fee49b82e2509b7d7a7030740d6d \
+	sh /conformance/owners.sh || status=1
 exit $status

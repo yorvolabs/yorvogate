@@ -1,7 +1,6 @@
 package gate
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -35,7 +34,7 @@ func (s *scoped) createDialStdio(body []byte) ([]byte, error) {
 		return nil, refusedFieldsAs(http.StatusForbidden, CodeBuilder, "exec.create: in builder "+s.builderName, "", f)
 	}
 
-	return json.Marshal(req)
+	return encodeJSON(req)
 }
 
 // builderUser tells whether an exec's user, as Docker reports it, is the builder's own.

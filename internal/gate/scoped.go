@@ -2,8 +2,8 @@ package gate
 
 import (
 	"context"
-	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -61,11 +61,28 @@ type scoped struct {
 	// Changes Docker's answer before the client sees it (e.g. other scopes' objects left out)
 	answer func([]byte) ([]byte, error)
 	// Or changes it as it's read (an image list: Docker's is the host's, read one image at a time)
-	answerStream func(io.Reader) ([]byte, error)
+	answerStream listFilter
+	// The scope's slot for a large entry of a list, or a large answer a rule changes
+	large *largeSlot
+	// Its slot for the large objects this decision looks up
+	lookups *largeSlot
+	// The request's log, for what's found once it's answered
+	log *slog.Logger
+	// Logged with the decision when it's allowed (a refusal has its own)
+	logged []any
 }
 
 // decide returns the body to forward (nil for none, or a stream forwarded as it comes).
 func (s *scoped) decide(body []byte) ([]byte, error) {
+	defer func() {
+		// What's decided needs no more of it than its name, however long a person or Docker takes
+		if s.target != nil {
+			s.target = &object{ID: s.target.ID, Name: s.target.Name}
+		}
+
+		s.lookups.drop()
+	}()
+
 	name := s.req.Endpoint.Name
 
 	d, ok := forScopes[name]
@@ -336,7 +353,7 @@ func (s *scoped) connect(body []byte) ([]byte, error) {
 		return nil, found.refusal(http.StatusForbidden, "network.connect")
 	}
 
-	return json.Marshal(req)
+	return encodeJSON(req)
 }
 
 func (s *scoped) disconnect(body []byte) ([]byte, error) {
@@ -364,7 +381,7 @@ func (s *scoped) disconnect(body []byte) ([]byte, error) {
 
 	req.Container = string(c.ID)
 
-	return json.Marshal(req)
+	return encodeJSON(req)
 }
 
 // network checks that the network the path names is the scope's or a shared one it may join, names
@@ -404,48 +421,6 @@ func (s *scoped) volume() error {
 	}
 
 	s.with("name", v.ID)
-
-	return nil
-}
-
-// ownOnly limits a list (or a prune) to the scope's objects: its label is added to the filters.
-func (s *scoped) ownOnly() error {
-	filters := map[string][]string{}
-
-	if given := s.query["filters"]; len(given) > 0 {
-		var raw map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(given[0]), &raw); err != nil {
-			return refuse(http.StatusBadRequest, CodeQueryInvalid, at(inQuery, "filters"), nothingAllowed, "filters isn't JSON: %v", err)
-		}
-
-		for key, value := range raw {
-			// Docker takes both {"label": ["a=b"]} and the older {"label": {"a=b": true}}.
-			var values []string
-			if err := json.Unmarshal(value, &values); err != nil {
-				var set map[string]bool
-				if err := json.Unmarshal(value, &set); err != nil {
-					return refuse(http.StatusBadRequest, CodeQueryInvalid, at(inQuery, "filters"), nothingAllowed, "filters.%s isn't a list", key)
-				}
-
-				for v, on := range set {
-					if on {
-						values = append(values, v)
-					}
-				}
-			}
-
-			filters[strings.ToLower(key)] = append(filters[strings.ToLower(key)], values...)
-		}
-	}
-
-	filters["label"] = append(filters["label"], s.scope.Owner.Key+"="+s.scope.Owner.Value)
-
-	encoded, err := json.Marshal(filters)
-	if err != nil {
-		return err
-	}
-
-	s.query.Set("filters", string(encoded))
 
 	return nil
 }

@@ -763,34 +763,40 @@ func (s *Scope) OwnsAlone(labels map[string]string) bool {
 // label what it creates as its own only. (Scopes may use different owner labels, so having its own is
 // no proof.) A scope whose file isn't valid now still owns its label here.
 func (s *Scope) OwnedByAnother(labels map[string]string) bool {
+	return len(s.OtherOwners(labels)) > 0
+}
+
+// OtherOwners are the labels among these that are another scope's owner label, in order: each marks
+// the object as that scope's.
+func (s *Scope) OtherOwners(labels map[string]string) []Label {
 	if s.index == nil {
-		return false
+		return nil
 	}
+
+	var others []Label
 
 	for key, value := range labels {
 		if owner, ok := s.index.owners[Label{key, value}]; ok && owner != s.Name {
-			return true
+			others = append(others, Label{key, value})
 		}
 	}
 
-	return false
+	slices.SortFunc(others, func(a, b Label) int { return strings.Compare(a.Key+"="+a.Value, b.Key+"="+b.Value) })
+
+	return others
 }
 
-// OtherOwner says who owns an object whose labels aren't this scope's: another scope by name, when
-// one owns them, else the value of this scope's own owner label on it (an owner no scope has now).
-// "" when the object has no owner a scope could have: neither this scope's owner label, nor
-// another's.
+// OtherOwner says who else owns an object: another scope by name, when its owner label is there
+// (beside this scope's own too: the object is then no scope's), else the value of this scope's own
+// owner label on it (an owner no scope has now). "" when the object is this scope's alone, or has no
+// owner a scope could have: neither this scope's owner label, nor another's.
 func (s *Scope) OtherOwner(labels map[string]string) string {
-	if s.Owns(labels) {
-		return ""
+	if others := s.OtherOwners(labels); len(others) > 0 {
+		return "scope " + s.index.owners[others[0]]
 	}
 
-	if s.index != nil {
-		for key, value := range labels {
-			if owner, ok := s.index.owners[Label{key, value}]; ok && owner != s.Name {
-				return "scope " + owner
-			}
-		}
+	if s.Owns(labels) {
+		return ""
 	}
 
 	if value, ok := labels[s.Owner.Key]; ok {

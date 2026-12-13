@@ -67,8 +67,8 @@ var forScopes = map[string]descriptor{
 	"system.version": {rule: rule((*scoped).versionOfItsOwn)},
 	"system.info":    {rule: rule((*scoped).infoOfItsOwn)},
 
-	"container.list":   {rule: rule((*scoped).ownOnly), query: with(freely("all", "limit", "size"), "filters")},
-	"container.prune":  {rule: rule((*scoped).ownOnly), query: with(freely(), "filters")},
+	"container.list":   {rule: rule((*scoped).listOwn), query: with(freely("all", "limit", "size"), "filters")},
+	"container.prune":  {rule: rule((*scoped).pruneOwn), query: with(freely(), "filters")},
 	"container.create": {rule: (*scoped).createContainer, body: true, query: with(freely("platform"), "name")},
 	"container.update": {rule: (*scoped).updateOwnContainer, body: true},
 	"container.rename": {rule: rule((*scoped).rename), query: with(freely(), "name")},
@@ -123,17 +123,17 @@ var forScopes = map[string]descriptor{
 		"platforms": "deleting a platform's content deletes it from every image that has it, other scopes' too",
 	}},
 
-	"network.list":       {rule: rule((*scoped).ownOnly), query: with(freely(), "filters")},
+	"network.list":       {rule: rule((*scoped).listOwn), query: with(freely(), "filters")},
 	"network.create":     {rule: (*scoped).createNetwork, body: true},
-	"network.prune":      {rule: rule((*scoped).ownOnly), query: with(freely(), "filters")},
+	"network.prune":      {rule: rule((*scoped).pruneOwn), query: with(freely(), "filters")},
 	"network.inspect":    {rule: rule((*scoped).inspectNetwork), query: freely("verbose", "scope")},
 	"network.delete":     {rule: rule((*scoped).ownNetwork)},
 	"network.connect":    {rule: (*scoped).connect, body: true},
 	"network.disconnect": {rule: (*scoped).disconnect, body: true},
 
-	"volume.list":    {rule: rule((*scoped).ownOnly), query: with(freely(), "filters")},
+	"volume.list":    {rule: rule((*scoped).listOwnVolumes), query: with(freely(), "filters")},
 	"volume.create":  {rule: (*scoped).createVolume, body: true},
-	"volume.prune":   {rule: rule((*scoped).ownOnly), query: with(freely(), "filters")},
+	"volume.prune":   {rule: rule((*scoped).pruneOwn), query: with(freely(), "filters")},
 	"volume.inspect": {rule: rule((*scoped).volume)},
 	"volume.delete":  {rule: rule((*scoped).volume), query: freely("force")},
 

@@ -10,7 +10,7 @@ api:                                    # Docker API versions accepted (optional
   min: "1.44"                           # the oldest; 1.44 is the lowest allowed
   max: "1.57"                           # the newest; at most what this build knows
 
-body_limit: 1048576                     # the largest body read whole, in bytes (4096 to 64 MiB)
+body_limit: 1048576                     # the largest body read whole, in bytes (4096 to 64 MiB; a create's, at most 4 MiB)
 load_limit: 8589934592                  # the largest image archive a scope loads (1 MiB to 256 GiB)
 state_file: /var/lib/yorvogate/state.json  # scopes' last valid claims, kept across restarts (optional; see below)
 # admin:                                # metrics, health and readiness (optional; see Monitoring)
@@ -181,14 +181,14 @@ Which registries the daemon may reach for a scope, and which platforms a scope m
 | Containers: inspect, logs, stats, start, stop, kill, wait, attach, archive, delete, rename… | Its own only (by the owner label); a rename keeps a name of its own. Its builders: inspect only |
 | Exec: create, start | In its own containers, never privileged. In its builders, only `buildctl dial-stdio` (no resize, no inspect) |
 | Containers: update | New limits, checked as at create |
-| Containers, networks, volumes: list; containers: prune | Only its own: its owner label is added to the request's filters |
+| Containers, networks, volumes: list | Only its own: its owner label is added to the request's filters, and what another scope's owner label also marks is left out of Docker's answer (after Docker applied a `limit`, so a list may have fewer) |
 | Exec: create, start, resize, inspect | In its own containers only, never privileged |
 | Networks: create | A bridge of its own: its name and owner label, no driver options, the default IPAM, inside its `subnets` when it has some |
 | Networks: inspect, connect, disconnect | Its own, and the shared networks its scope names (with only its aliases and addresses there); a shared network's inspection lists only its own containers |
 | Networks: delete; volumes: inspect, delete | Its own |
-| Networks, volumes: prune | Only its own (its owner label is added to the filters) |
+| Containers, networks, volumes: prune | Only its own: its owner label is added to the filters, and what another scope's owner label also marks is left alone ([an object two scopes' labels mark](#an-object-two-scopes-labels-mark)) |
 | Volumes: create | A local volume of its own: its name and owner label, no driver options (with them, a local volume mounts any host path) |
-| Images: list | Without other scopes' images (any name in a protected namespace not its own) and without nameless leftovers |
+| Images: list | Without other scopes' images (any name in a protected namespace not its own), without nameless leftovers, and without an image [too large to list](#an-image-too-large-to-list) |
 | Images: inspect, history, save, distribution | By name or ID, when the image has a name the scope may see (not in another's protected namespace). An image with no name left, such as the one a rebuild replaced, is no one's. A distribution inspection reaches only a registry in [`pulls.registries`](#pulls-scoped-listeners) |
 | Images: pull | By name, from a registry in [`pulls.registries`](#pulls-scoped-listeners), of the host's platform or one in `pulls.platforms`, not into another's protected namespace; never an import (`fromSrc`) |
 | Images: tag, delete | Only names in its own image namespaces (its scope file's `images`): any other name may be another's to run |
@@ -276,6 +276,29 @@ One case is left to the orchestrator: if tenant `jane` has a Compose service nam
 - `subnets` (optional): where its networks' addresses must be, in CIDR form: each network it creates names its subnet, inside one of these (otherwise Docker picks from its own pools).
 - `builders` (optional): its BuildKit builders, by exact name (no wildcard), each one scope's only, and outside every scope's prefixes (`buildkit-jane`, not `jane-buildkit`): a name a prefix covers is a container's of that scope, and the file is refused. See [builders](#builders). 0.1's `containers` key is refused: a container a scope "used" was fully its own, privileged or not.
 
+### An object two scopes' labels mark
+
+Scopes may have owner labels with different keys, so an object can carry two scopes' labels. It's then **no scope's own**: neither scope can inspect it, use it, list it, count it or prune it, and it's removed through a trusted listener or Docker itself.
+
+A scope can't label what it creates as another scope's, but YorvoGate knows only the scopes there are: a label for a scope that comes later is allowed (with `example.ci.job` as a key, `job-9` before job 9 starts). From the moment that scope's file is valid, the object is neither's. It's in the maker's [`taken`](#scope-status), so you can find it.
+
+Docker prunes by label, so before a prune YorvoGate looks up what the scope's label marks, and has Docker skip what another scope's marks too. Docker can skip by one label only. When no one label is on all of those objects, or the request has a `label!` filter of its own, the prune is refused (`scope.object-not-own`) and nothing is removed. One scope can't block another's prunes this way, since what it makes carries its own label, and YorvoGate reads those objects one at a time, however many and however large they are (a prune waits while it does). Two scopes together can, and so can an orchestrator. Scopes whose owner labels all have the same key never meet this: an object has one value for a key.
+
+### An image too large to list
+
+Docker lists every image of the host with its labels, and a pulled image's labels may be of any size. An image whose entry in that list is over 1 MiB is left out of every scope's image list, and of the image count in `/info`, whoever's it is, so that one image can't fail them all, nor fill YorvoGate's memory. Nothing else changes for the others.
+
+A scope can't use an image that large either: YorvoGate doesn't read an image's inspection over 1 MiB, so every request that has to check one (creating a container from it, inspecting it, tagging, pushing or saving it) is refused with `daemon.answer-too-large`, even where Docker itself would run it. Nearly all of an image's size here is its labels: an ordinary image's entry is a few KiB.
+
+Each list or `/info` that left one out logs a warning, `images left out`, with `images_left_out`, how many. To find them, ask Docker itself, on the host:
+
+```
+sudo curl -s --unix-socket /var/run/docker.sock http://docker/images/json \
+  | jq -r '.[] | select((tostring | utf8bytelength) > 1000000) | "\(.Id) \(.RepoTags // [] | join(" "))"'
+```
+
+Then remove each with `docker rmi <its ID>` (with `-f` when it has several names). Docker writes each `<`, `>` and `&` of a label as six bytes, which `jq` counts as one: when it finds none, look for a smaller size.
+
 ## Log options
 
 A container's log options are checked for the driver its logs go to: the one it names, or Docker's default.
@@ -337,7 +360,7 @@ listeners:
       requests: 64    # one scope's requests in flight, streams included (the default)
 ```
 
-- **A scope's requests** (`limits.requests`, by default 64): its requests being decided or answered, an open stream (attach, exec, logs that follow, events, a pull's progress) counted for as long as it's open. One more is refused with 429 (`scope.too-many-requests`) and `Retry-After`. A Compose project's `up` has about one request per service in flight at once, plus `logs -f` and `events`; `yorvogate_requests_in_flight` (with `admin.scope_labels`, by scope) shows a real peak. It bounds what a slow client holds too: an upload that trickles in holds one of its scope's requests for as long as it lasts. The 60-second stall on an image archive or an archive put into a container ends only a body that stops arriving.
+- **A scope's requests** (`limits.requests`, by default 64): its requests being decided or answered, an open stream (attach, exec, logs that follow, events, a pull's progress) counted for as long as it's open. One more is refused with 429 (`scope.too-many-requests`) and `Retry-After`. Set it together with the container's memory limit: an answer being read takes the gate memory ([how much](threat-model.md)). A Compose project's `up` has about one request per service in flight at once, plus `logs -f` and `events`; `yorvogate_requests_in_flight` (with `admin.scope_labels`, by scope) shows a real peak. It bounds what a slow client holds too: an upload that trickles in holds one of its scope's requests for as long as it lasts. The 60-second stall on an image archive or an archive put into a container ends only a body that stops arriving.
 - **A scope's connections** (`limits.connections`, by default 64). On a token or mTLS listener a connection is a scope's from its first authenticated request, and stays that scope's: a request on it with another scope's credentials is refused (`scope.connection-bound`) and the connection closed. A scope's connection past its limit is refused with 429 (`scope.too-many-connections`) and closed. On `scope_sockets`, a scope's socket accepts that many connections at once, and the next waits.
 - **Every scoped listener's connections** (`limits.connections` at the top level, by default 4096): a bound on file descriptors. Past it, a new connection on any scoped listener waits until one closes. Trusted listeners and the admin listener aren't counted (each keeps its own 256), so `/readyz`, `/metrics` and an operator's listener are answered when scopes hold every connection. Past the bound, each scoped listener (each scope's socket) holds the one connection it accepted until a slot is free, before reading its request. **File descriptors:** a socket per scope and per listener, one waiting connection per scoped listener, `limits.connections` + 256 × (trusted listeners + admin) served, and as many again to Docker. At 10,000 scopes with the defaults that's about 10,000 + 10,000 + 2 × 4,096, so give YorvoGate's process a limit well above it (Go raises its soft limit to the hard one; a container's default hard limit is far higher).
 - **Connections that haven't authenticated** on a token or mTLS listener: at most 256 at once, the listener's own bound. A connection that becomes a scope's no longer counts there, so connections that never authenticate can hold back new connections, never a scope's open ones. A trusted listener's 256 are all of its connections.
@@ -603,7 +626,7 @@ GET /_yorvogate/v1/scopes/<name>?listener=<scoped listener>&absent
 - The answer is open for additions: a release may add optional fields within version 1 (0.4 added `taken`, 0.5 `expiry`), so ignore the fields you don't know. Validate with the schema of the release you run.
 - `expiry` (only when it's `loaded`, and only for a scope whose file has `expires`): `{"at": "<UTC>", "on_expiry": "refuse", "phase": "active"}`. `phase` is `active` before the expiry and `expired` from it on. With `remove`, it's then `removing`, `retrying` (something was left, and `left` says how many) and `removed`, or `stopped` if its listener no longer allows removal. `phase` is an open list. An expired scope stays `loaded`, since it keeps its claims. See [expiring a scope](#expiring-a-scope).
 - With `phase=<phase>`, the request waits (10 seconds at most) until the scope's `expiry.phase` is that one, as it does for `sha256`. Both may be given: then the file must be that one, too.
-- `taken` (only when it's `loaded`, and only when there are any): the containers, networks and volumes under the scope's prefixes that carry another owner's label, each with its `kind`, `name` and `owner` (`scope <name>`, or `<label>=<value>` of an owner no scope has now). Another scope made them before this one's file was valid: a shorter prefix's scope while this one didn't exist yet (jane creating `jane-shop-web-1` before site `jane-shop`), or a scope since removed. The scope can't create those names: its create is refused as taken (409), without saying whose. **Treat `taken` as a conflict to stop on, not a state to wait out**: it doesn't clear by itself. Decide what to do with the other owner's objects (through a trusted listener), or give the scope other names. If the names can't be listed, the answer is 502, never one without them. `check --docker` warns of them too.
+- `taken` (only when it's `loaded`, and only when there are any): the containers, networks and volumes under the scope's prefixes that carry another owner's label, each with its `kind`, `name` and `owner` (`scope <name>`, or `<label>=<value>` of an owner no scope has now). Another scope made them before this one's file was valid: a shorter prefix's scope while this one didn't exist yet (jane creating `jane-shop-web-1` before site `jane-shop`), or a scope since removed. The scope can't create those names: its create is refused as taken (409), without saying whose. **Treat `taken` as a conflict to stop on, not a state to wait out**: it doesn't clear by itself. Decide what to do with the other owner's objects (through a trusted listener), or give the scope other names. If the names can't be listed, the answer is 502, never one without them. `check --docker` warns of them too. An object the scope made itself can be here too: one that another scope's owner label marks beside its own ([below](#an-object-two-scopes-labels-mark)), which is neither's until you remove it.
 
 ## Reloading the configuration
 
@@ -676,10 +699,10 @@ A refusal that collects several problems (a container's, network's or volume's c
 | `body.invalid` | The body isn't one value of what Docker reads there. |
 | `body.missing` | The endpoint takes a body, and none came. |
 | `body.stalled` | A body forwarded as it comes (an archive put into a container) stopped arriving. |
-| `body.too-large` | The body is larger than body_limit. |
+| `body.too-large` | The body is larger than body_limit, or over 4 MiB where it creates a container, a network or a volume. |
 | `body.unexpected` | The endpoint takes no body, and one came. |
 | `body.unreadable` | The body couldn't be read (it stopped, or came too slowly). |
-| `daemon.answer-too-large` | Docker's answer is larger than YorvoGate passes on (an image of its list over 1 MiB, the scope's list over 64 MiB, another answer over 16 MiB). |
+| `daemon.answer-too-large` | Docker's answer is larger than YorvoGate passes on (a container, network or volume of a list over 32 MiB, an image it has to check over 1 MiB, another answer over 16 MiB). When a list's answer has already started, its connection is cut instead. |
 | `daemon.defaults-unread` | Docker's defaults haven't been read yet: scoped requests wait for them. |
 | `daemon.defaults-unsafe` | Docker's defaults would widen what scopes may do (or couldn't be read). |
 | `daemon.unavailable` | Something of Docker's own that a check needs couldn't be read (its platform). |
@@ -724,10 +747,11 @@ A refusal that collects several problems (a container's, network's or volume's c
 | `scope.expired` | The scope has expired (its file's expires): every request of it is refused until the file gives a later time, or is removed. |
 | `scope.image-not-own` | The image name isn't in the scope's image namespaces. |
 | `scope.label-not-own` | The object doesn't carry the scope's owner label, or carries another scope's. |
+| `scope.large-entry` | Another of the scope's requests has held over 64 KiB of what Docker answered (a list's entry; a network's or an image's inspection, an image's history) for 30 s, and a scope holds one such piece at once: read that answer to its end, or close it (Retry-After). Or 20 s went by while others of its requests were decided on with objects described in over 64 KiB, one at once: try again. When a list's answer has already started, its connection is cut instead. |
 | `scope.name-not-own` | The name isn't under the scope's prefixes. |
 | `scope.name-taken` | The name is under the scope's prefixes, but another owner's object has it. |
 | `scope.not-found` | The object isn't the scope's: answered as one that doesn't exist. |
-| `scope.object-not-own` | What the request joins or mounts (a container, network or volume) isn't the scope's. |
+| `scope.object-not-own` | What the request joins, mounts or prunes (a container, network or volume) isn't the scope's. |
 | `scope.too-many-connections` | The scope has as many connections open as the listener allows (limits.connections): use one of them. The connection is closed. |
 | `scope.too-many-requests` | The scope has as many requests in flight as the listener allows (limits.requests): retry when one ends (Retry-After). |
 | `stream.upgrade-only` | A stream allowed only as an HTTP upgrade. |
@@ -835,10 +859,12 @@ One JSON line per decision on standard error, in a published format ([schema](..
 - `request_id`: the request's ID, also in its answer's `X-Request-Id` header. A client's own `X-Request-Id` (1 to 64 of `A-Z a-z 0-9 . _ -`) is logged as `client_request_id`, so an orchestrator can find its operations. It's never the gate's ID, so one client can't make its lines look like another's.
 - `source`: where it came from. Over TCP, the peer's IP address and port. On a unix socket, `uid=<n>`, the connecting user as the kernel reports it.
 - `listener`, `method`, `path` (cut to 256 bytes), `endpoint`, `scope` (the authenticated scope), the headers that weren't forwarded (`headers_not_forwarded`, names only).
+- For a prune that another scope's objects were kept out of, or that was refused for them: `other_owners_objects` (the names of the first 10) and `other_owners_total` ([an object two scopes' labels mark](#an-object-two-scopes-labels-mark)).
 - `decision_ms`: how long YorvoGate took to decide, a refusal's hold included (Docker's own time isn't in it).
+- `images left out`, a warning: a list of images, or an `/info`, left out images [too large to list](#an-image-too-large-to-list). `images_left_out` is how many, and `entry_limit` the bound in bytes.
 - For a refusal: its `status`, `code` ([reason codes](#reason-codes)), `codes` when it collected several problems (the first 32) with `codes_total`, and `reason`.
 - **`auth failed`** follows an authentication's refusal, written after the client has its answer, so the answer's timing doesn't depend on the cause. `auth_failure` is one of `no-credentials`, `unknown-scope`, `scope-file-invalid`, `wrong-token`, `token-expired`, `peer-not-allowed`, `names-another`, `certificate-not-pinned`, `certificate-expired` and `token-on-certificate-listener`, with `claimed_scope` (cut to 64) and `source`. A client is told none of it: its answer is always `auth.rejected`, and the connection is closed (`Connection: close`), so a next request on it can't time the logging. A token is never logged, in any line.
 - **Streams** (a request upgraded to a connection of its own: attach, exec, a builder's dial-stdio): `stream opened`, then `stream closed` with `duration_ms`, `bytes_in`, `bytes_out` and `by`. `by` is `ended` (the client or Docker closed it: the two can't be told apart), `revoked` (its scope or credential no longer allows it), `shutdown` (YorvoGate stopped: see [stopping](#stopping)) or `reload` (a reload removed or moved its listener). Followed logs are an ordinary answer, logged as `allowed`.
 - Values a client chose are JSON-escaped, so a line can't be split or forged, and cut short.
 
-To keep refusals apart, for an audit trail or alerts, filter them where the log is shipped. For example `jq -c 'select(.msg == "refused" or .msg == "auth failed")'`, or with journald, `journalctl -u yorvogate -o cat | jq -c 'select(.level == "WARN")'`. Every refusal and every authentication failure is a WARN line, and nothing else is.
+To keep refusals apart, for an audit trail or alerts, filter them where the log is shipped. For example `jq -c 'select(.msg == "refused" or .msg == "auth failed")'`, or with journald, `journalctl -u yorvogate -o cat | jq -c 'select(.msg == "refused" or .msg == "auth failed")'`. Every refusal and every authentication failure is a WARN line, but so are other warnings, so filter by `msg`, not by level.

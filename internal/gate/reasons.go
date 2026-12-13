@@ -68,6 +68,7 @@ const (
 	CodeApprovalTooMany Code = "approval.too-many"
 
 	CodeScopeRequests        Code = "scope.too-many-requests"
+	CodeScopeLargeEntry      Code = "scope.large-entry"
 	CodeScopeConnections     Code = "scope.too-many-connections"
 	CodeScopeConnectionBound Code = "scope.connection-bound"
 	CodeScopeExpired         Code = "scope.expired"
@@ -104,12 +105,12 @@ var Codes = map[Code]string{
 	CodeNameTaken:    "The name is under the scope's prefixes, but another owner's object has it.",
 	CodeLabelNotOwn:  "The object doesn't carry the scope's owner label, or carries another scope's.",
 	CodeImageNotOwn:  "The image name isn't in the scope's image namespaces.",
-	CodeObjectNotOwn: "What the request joins or mounts (a container, network or volume) isn't the scope's.",
+	CodeObjectNotOwn: "What the request joins, mounts or prunes (a container, network or volume) isn't the scope's.",
 
 	CodeBodyMissing:     "The endpoint takes a body, and none came.",
 	CodeBodyUnexpected:  "The endpoint takes no body, and one came.",
 	CodeBodyInvalid:     "The body isn't one value of what Docker reads there.",
-	CodeBodyTooLarge:    "The body is larger than body_limit.",
+	CodeBodyTooLarge:    "The body is larger than body_limit, or over 4 MiB where it creates a container, a network or a volume.",
 	CodeBodyUnreadable:  "The body couldn't be read (it stopped, or came too slowly).",
 	CodeBodyStalled:     "A body forwarded as it comes (an archive put into a container) stopped arriving.",
 	CodeFieldNotAllowed: "A field of the body is set that a scope may not set.",
@@ -144,6 +145,7 @@ var Codes = map[Code]string{
 	CodeApprovalDenied:  "A person denied the request (the approval's id): the same request is denied until the ask expires.",
 	CodeApprovalTooMany: "The scope has as many asks waiting as the listener allows (approvals.pending), or the gate as many as it keeps: retry when one is answered (Retry-After).",
 
+	CodeScopeLargeEntry:      "Another of the scope's requests has held over 64 KiB of what Docker answered (a list's entry; a network's or an image's inspection, an image's history) for 30 s, and a scope holds one such piece at once: read that answer to its end, or close it (Retry-After). Or 20 s went by while others of its requests were decided on with objects described in over 64 KiB, one at once: try again. When a list's answer has already started, its connection is cut instead.",
 	CodeScopeRequests:        "The scope has as many requests in flight as the listener allows (limits.requests): retry when one ends (Retry-After).",
 	CodeScopeConnections:     "The scope has as many connections open as the listener allows (limits.connections): use one of them. The connection is closed.",
 	CodeScopeExpired:         "The scope has expired (its file's expires): every request of it is refused until the file gives a later time, or is removed.",
@@ -162,7 +164,7 @@ var Codes = map[Code]string{
 	CodeDefaultsUnsafe:    "Docker's defaults would widen what scopes may do (or couldn't be read).",
 	CodeDaemonUnknown:     "Something of Docker's own that a check needs couldn't be read (its platform).",
 	CodeDockerUnreachable: "Docker didn't answer a request YorvoGate forwarded.",
-	CodeAnswerTooLarge:    "Docker's answer is larger than YorvoGate passes on (an image of its list over 1 MiB, the scope's list over 64 MiB, another answer over 16 MiB).",
+	CodeAnswerTooLarge:    "Docker's answer is larger than YorvoGate passes on (a container, network or volume of a list over 32 MiB, an image it has to check over 1 MiB, another answer over 16 MiB). When a list's answer has already started, its connection is cut instead.",
 	CodeVersionNotServed:  "The request's API version is one YorvoGate serves, but Docker on this host doesn't (newer or older than its range).",
 }
 

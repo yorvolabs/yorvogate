@@ -83,7 +83,7 @@ func (s *scoped) createNetwork(body []byte) ([]byte, error) {
 		return nil, found.refusal(http.StatusForbidden, "network.create")
 	}
 
-	return json.Marshal(req)
+	return encodeJSON(req)
 }
 
 // ownNetwork checks that the network the path names is the scope's own (not a shared one it joins).
@@ -135,13 +135,15 @@ func (s *scoped) createVolume(body []byte) ([]byte, error) {
 		return nil, found.refusal(http.StatusForbidden, "volume.create")
 	}
 
-	return json.Marshal(req)
+	return encodeJSON(req)
 }
 
 // sharedContainers filters the answer of a network's inspection: only the scope's own containers are
 // listed (a shared network's others are other scopes'). A container is its own by its owner label,
 // looked up, never by its name: scopes' names can nest ("jane-blog-php-1" starts with "jane-").
 func (s *scoped) sharedContainers(body []byte) ([]byte, error) {
+	defer s.lookups.drop()
+
 	var answer map[string]json.RawMessage
 	if err := json.Unmarshal(body, &answer); err != nil {
 		return nil, err
@@ -170,7 +172,7 @@ func (s *scoped) sharedContainers(body []byte) ([]byte, error) {
 			}
 		}
 
-		filtered, err := json.Marshal(all)
+		filtered, err := encodeJSON(all)
 		if err != nil {
 			return nil, err
 		}
@@ -178,5 +180,5 @@ func (s *scoped) sharedContainers(body []byte) ([]byte, error) {
 		answer["Containers"] = filtered
 	}
 
-	return json.Marshal(answer)
+	return encodeJSON(answer)
 }

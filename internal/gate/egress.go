@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 
@@ -131,21 +130,20 @@ func (s *scoped) runsInside(c *object, builder bool) error {
 func EgressLeaks(ctx context.Context, d *Docker, version, label, value string) ([]string, error) {
 	filters, _ := json.Marshal(map[string][]string{"label": {label + "=" + value}, "status": {"running"}})
 
-	var running []struct {
-		ID string `json:"Id"`
-	}
-	if _, err := d.fetch(ctx, version, "/containers/json?filters="+url.QueryEscape(string(filters)), &running); err != nil {
+	var running []string
+
+	if err := d.list(ctx, version, "container", string(filters), nil, func(o listed) { running = append(running, o.ID) }); err != nil {
 		return nil, err
 	}
 
 	var leaks []string
 
-	for _, r := range running {
-		c, err := d.Container(ctx, version, r.ID)
+	for _, id := range running {
+		c, err := d.Container(ctx, version, id)
 
 		switch {
 		case err != nil:
-			leaks = append(leaks, fmt.Sprintf("%s (it couldn't be checked: %v)", r.ID, err))
+			leaks = append(leaks, fmt.Sprintf("%s (it couldn't be checked: %v)", id, err))
 
 			continue
 		case c == nil:

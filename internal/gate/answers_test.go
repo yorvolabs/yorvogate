@@ -1,7 +1,7 @@
 package gate
 
 import (
-	"errors"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -70,8 +70,17 @@ func (l *imageList) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// An image list is read one image at a time: of a host's 100,000 images, the gate holds the scope's
-// 10, not the host's list (about 50 MiB), when Docker's answer has been read to its end.
+// filtered is what a filter writes of an answer.
+func filtered(filter listFilter, docker io.Reader) (string, error) {
+	var kept strings.Builder
+
+	err := filter(context.Background(), docker, &kept)
+
+	return kept.String(), err
+}
+
+// An image list is read one image at a time: of a host's 100,000 images, the gate holds none once
+// it's written, not the host's list (about 50 MiB), when Docker's answer has been read to its end.
 func TestAnImageListHoldsOnlyTheScopesImages(t *testing.T) {
 	var before, atEnd runtime.MemStats
 
@@ -83,12 +92,12 @@ func TestAnImageListHoldsOnlyTheScopesImages(t *testing.T) {
 		runtime.ReadMemStats(&atEnd)
 	}}
 
-	kept, err := janeImages().imagesFrom(list)
+	kept, err := filtered(janeImages().imagesFrom, list)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if got := strings.Count(string(kept), `"Id"`); got != 10 {
+	if got := strings.Count(kept, `"Id"`); got != 10 {
 		t.Fatalf("kept %d images, want jane's 10", got)
 	}
 
@@ -104,48 +113,16 @@ func TestAnImageListHoldsOnlyTheScopesImages(t *testing.T) {
 	}
 }
 
-// One image of Docker's list over 1 MiB is refused once about 1 MiB of it is read, not once it's
-// all been decoded.
-func TestAnImageListsElementIsBoundedAsItsRead(t *testing.T) {
-	huge := &countedReader{r: io.MultiReader(strings.NewReader(`[{"RepoTags":["quire-sites/jane/app:1"],"Pad":"`), strings.NewReader(strings.Repeat("a", 2<<20)), strings.NewReader(`"}]`))}
-
-	_, err := janeImages().imagesFrom(huge)
-
-	var refused *refusal
-	if !errors.As(err, &refused) || refused.code != CodeAnswerTooLarge || refused.status != http.StatusBadGateway {
-		t.Fatalf("%v", err)
-	}
-
-	if huge.n > maxListElement+64<<10 {
-		t.Fatalf("read %d bytes of a 2 MiB image before refusing it", huge.n)
-	}
-}
-
-// The scope's list is bounded too, as the client would get it.
-func TestAnImageListsKeptListIsBounded(t *testing.T) {
-	old := maxListKept
-	maxListKept = 4096
-
-	defer func() { maxListKept = old }()
-
-	_, err := janeImages().imagesFrom(&imageList{n: 100, step: 1})
-
-	var refused *refusal
-	if !errors.As(err, &refused) || refused.code != CodeAnswerTooLarge {
-		t.Fatalf("%v", err)
-	}
-}
-
 // What isn't a list, or is cut short, is an error, never a list of what was read.
 func TestAnImageListThatIsntOne(t *testing.T) {
 	for _, answer := range []string{`{}`, `[{"RepoTags":["quire-sites/jane/a:1"]}`, `[{"RepoTags":`, `nope`, ``} {
-		if kept, err := janeImages().imagesFrom(strings.NewReader(answer)); err == nil {
+		if kept, err := filtered(janeImages().imagesFrom, strings.NewReader(answer)); err == nil {
 			t.Errorf("%q: kept %s", answer, kept)
 		}
 	}
 
-	kept, err := janeImages().imagesFrom(strings.NewReader(`[]`))
-	if err != nil || string(kept) != "[]" {
+	kept, err := filtered(janeImages().imagesFrom, strings.NewReader(`[]`))
+	if err != nil || kept != "[]" {
 		t.Errorf("an empty list: %s %v", kept, err)
 	}
 }

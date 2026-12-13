@@ -136,7 +136,7 @@ func (s *scoped) createContainer(body []byte) ([]byte, error) {
 		m.VolumeOptions.Labels[s.scope.Owner.Key] = s.scope.Owner.Value
 	}
 
-	return json.Marshal(req)
+	return encodeJSON(req)
 }
 
 // The log options every driver takes (moby 29.9.2, daemon/logger/factory.go:127-130 and the common
@@ -662,7 +662,7 @@ func (s *scoped) updateContainer(body []byte) ([]byte, error) {
 		return nil, found.refusal(http.StatusForbidden, "container.update")
 	}
 
-	return json.Marshal(req)
+	return encodeJSON(req)
 }
 
 // createExec checks a command run in one of its containers: never privileged.
@@ -680,7 +680,7 @@ func (s *scoped) createExec(body []byte) ([]byte, error) {
 		return nil, refusedFields(http.StatusForbidden, "exec.create", "", f)
 	}
 
-	return json.Marshal(req)
+	return encodeJSON(req)
 }
 
 func (s *scoped) startExec(body []byte) ([]byte, error) {
@@ -698,7 +698,7 @@ func (s *scoped) startExec(body []byte) ([]byte, error) {
 		return nil, refuse(http.StatusBadRequest, CodeUpgradeOnly, at(inHeader, "Upgrade"), allowRequired("tcp"), "exec.start: an attached exec is allowed only as an HTTP upgrade")
 	}
 
-	return json.Marshal(req)
+	return encodeJSON(req)
 }
 
 func list(values []string) string {

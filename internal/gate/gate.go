@@ -62,7 +62,11 @@ type Gate struct {
 	// What each scope holds on the listener: requests in flight, and (a token or mTLS listener's)
 	// connections (limits.go)
 	requests, connections *scopeCounts
-	log                   *slog.Logger
+	// Each scope's slot for a large entry of a list (largeslot.go)
+	large *largeSlots
+	// And for the large objects its requests' decisions look up
+	lookups *largeSlots
+	log     *slog.Logger
 	// The process's metrics (nil: none counted)
 	metrics *Metrics
 	// The process's asks, when the listener may ask a person (ask.go)
@@ -152,7 +156,7 @@ func New(c *config.Config, l config.Listener, upstream *Upstream, scopes *scope.
 	g := &Gate{
 		config: c, listener: l, upstream: upstream, registry: scopes, defaults: defaults, log: log.With("listener", l.Name),
 		inflight: newInflight(), closing: &atomic.Pointer[string]{}, streams: &streams{}, dropped: &sync.Map{}, decisions: &decisionTimes{},
-		requests: newScopeCounts(), connections: newScopeCounts(),
+		requests: newScopeCounts(), connections: newScopeCounts(), large: newLargeSlots(), lookups: newLookupSlots(),
 	}
 	// A trusted listener's own lookups too: scope status lists a scope's taken names
 	g.docker = NewDocker(c.UpstreamSocket())
@@ -541,10 +545,12 @@ func (g *Gate) decided(r *http.Request, entry *slog.Logger) (*http.Request, *sco
 		// approvable
 		newDecision := func(policy config.Containers, pulls config.Pulls) (*scoped, *atomic.Bool) {
 			ctx, found := lookingUp(r.Context())
+			lookups := g.lookups.of(s.Name)
+			ctx = context.WithValue(ctx, lookupKey{}, lookups)
 			decision := &scoped{
 				ctx: ctx, req: req, scope: s, token: tokenDigest(g.listener, r), policy: policy, pulls: pulls, daemon: daemon, docker: g.docker,
 				builderProfiles: g.listener.BuilderAppArmorProfiles, anyBuilder: g.listener.AllowPrivilegedBuilders,
-				path: r.URL.EscapedPath(), query: r.URL.Query(), upgrading: upgrading(r),
+				path: r.URL.EscapedPath(), query: r.URL.Query(), upgrading: upgrading(r), log: entry, large: g.large.of(s.Name), lookups: lookups,
 				stream: r.Body, hasBody: r.ContentLength != 0, length: r.ContentLength, loadLimit: g.config.LoadLimit, spool: g.spool, spoolConfig: &g.config.Spool,
 			}
 			if req.Version != nil {
@@ -607,7 +613,7 @@ func (g *Gate) forwarding(r *http.Request, entry *slog.Logger, decision *scoped,
 		entry = entry.With("headers_not_forwarded", dropped)
 	}
 
-	entry.Info("allowed", append([]any{"endpoint", req.Endpoint.Name, "decision_ms", decisionMS(r.Context())}, approved...)...)
+	entry.With(decision.logged...).Info("allowed", append([]any{"endpoint", req.Endpoint.Name, "decision_ms", decisionMS(r.Context())}, approved...)...)
 	// The headers Docker gets are those listed, copied: none other goes (forwardedHeaders).
 	out := r.Clone(r.Context())
 	out.Header = headers
@@ -615,7 +621,7 @@ func (g *Gate) forwarding(r *http.Request, entry *slog.Logger, decision *scoped,
 	out.URL.RawQuery = decision.query.Encode()
 
 	if decision.answer != nil {
-		out = out.WithContext(context.WithValue(out.Context(), answerKey{}, decision.answer))
+		out = out.WithContext(context.WithValue(out.Context(), answerKey{}, answerRule{change: decision.answer, large: decision.large}))
 	}
 
 	if decision.answerStream != nil {
@@ -761,6 +767,13 @@ func (g *Gate) certified(r *http.Request) (*scope.Scope, error) {
 	return s, nil
 }
 
+// maxCreateBody bounds what makes a container, a network or a volume, when body_limit is larger: its
+// labels are in Docker's lists, up to six times as long, and an entry over maxEntry fails the list.
+const maxCreateBody = 4 << 20
+
+// creates are the endpoints maxCreateBody is for. No other body is in Docker's lists.
+var creates = map[string]bool{"container.create": true, "network.create": true, "volume.create": true}
+
 // readBody reads a body whole, up to the limit. A stream isn't read here: its endpoint's rule decides
 // how (or whether) it's looked into.
 func (g *Gate) readBody(r *http.Request, e *route.Endpoint) ([]byte, error) {
@@ -775,11 +788,16 @@ func (g *Gate) readBody(r *http.Request, e *route.Endpoint) ([]byte, error) {
 	timer := time.AfterFunc(bodyReadTimeout, func() { _ = r.Body.Close() })
 	defer timer.Stop()
 
-	body, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, g.config.BodyLimit))
+	limit := g.config.BodyLimit
+	if creates[e.Name] {
+		limit = min(limit, maxCreateBody)
+	}
+
+	body, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, limit))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			return nil, refuse(http.StatusRequestEntityTooLarge, CodeBodyTooLarge, at(inBody, ""), allowAtMost(g.config.BodyLimit, "bytes"), "the request's body is larger than %d bytes", g.config.BodyLimit)
+			return nil, refuse(http.StatusRequestEntityTooLarge, CodeBodyTooLarge, at(inBody, ""), allowAtMost(limit, "bytes"), "the request's body is larger than %d bytes", limit)
 		}
 
 		return nil, refuse(http.StatusBadRequest, CodeBodyUnreadable, at(inBody, ""), nothingAllowed, "the request's body couldn't be read: %v", err)

@@ -240,7 +240,14 @@ func (g *Gate) pass(name string, x *removal) (map[string]int, error) {
 	removed, failed := map[string]int{}, 0
 
 	for _, kind := range removalKinds {
-		found, err := g.docker.labeled(g.removals.ctx, version, kind, s.Owner.Key, s.Owner.Value)
+		var found []listed
+
+		// Only what names each: a scope chooses how large its labels are
+		err := g.docker.labeled(g.removals.ctx, version, kind, s.Owner.Key, s.Owner.Value, nil, func(o listed) {
+			if removableBy(s, kind, o) {
+				found = append(found, listed{ID: o.ID, Name: o.Name})
+			}
+		})
 		if err != nil {
 			return removed, err
 		}
@@ -251,11 +258,17 @@ func (g *Gate) pass(name string, x *removal) (map[string]int, error) {
 				return removed, errStopped
 			}
 
-			if !removableBy(s, kind, o) {
+			// With the labels it has now
+			labels, there, err := g.docker.labels(g.removals.ctx, version, kind, o.ID)
+			if o.Labels = labels; err == nil && (!there || !removableBy(s, kind, o)) {
 				continue
 			}
 
-			if err := g.docker.remove(g.removals.ctx, version, kind, o.ID); err != nil {
+			if err == nil {
+				err = g.docker.remove(g.removals.ctx, version, kind, o.ID)
+			}
+
+			if err != nil {
 				failed++
 				g.metrics.add("yorvogate_expiry_removals_total", labelsOf("kind", kind, "result", "failed"), 1)
 				g.log.Warn("not removed", "scope", name, "kind", kind, "id", o.ID, "name", o.Name, "by", "expiry", "error", err.Error())
@@ -273,15 +286,13 @@ func (g *Gate) pass(name string, x *removal) (map[string]int, error) {
 	left := 0
 
 	for _, kind := range removalKinds {
-		found, err := g.docker.labeled(g.removals.ctx, version, kind, s.Owner.Key, s.Owner.Value)
-		if err != nil {
-			return removed, err
-		}
-
-		for _, o := range found {
+		err := g.docker.labeled(g.removals.ctx, version, kind, s.Owner.Key, s.Owner.Value, nil, func(o listed) {
 			if removableBy(s, kind, o) {
 				left++
 			}
+		})
+		if err != nil {
+			return removed, err
 		}
 	}
 

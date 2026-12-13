@@ -27,7 +27,12 @@ const statusScope = `{"version": 1, "token_sha256": "%s", "owner": {"label": "co
 // scopes folder of "sites", and a function that reloads and publishes (a scan).
 func statusGate(t *testing.T) (*httptest.Server, *httptest.Server, string, func()) {
 	t.Helper()
-	d := startDocker(t)
+
+	return statusGateOn(t, startDocker(t))
+}
+
+func statusGateOn(t *testing.T, d *docker) (*httptest.Server, *httptest.Server, string, func()) {
+	t.Helper()
 	sites, other := t.TempDir(), t.TempDir()
 
 	c, err := config.Parse([]byte("version: 1\nupstream: unix://" + d.socket + "\nlisteners:\n" +

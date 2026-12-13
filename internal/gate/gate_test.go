@@ -83,6 +83,29 @@ type docker struct {
 	info map[string]any
 	// Containers a test adds to the usual ones
 	extra []fakeObject
+	// Networks and volumes a test adds to the usual ones
+	extraNetworks, extraVolumes []fakeObject
+	// Only what the test adds is there
+	onlyExtra bool
+	// What it answers a client's list with, when a test sets it
+	listStatus int
+	listAnswer string
+	// What it answers YorvoGate's own lookup of a list with, when a test sets it
+	lookupStatus int
+	lookupAnswer string
+	// Entries of every image list before the usual ones, as Docker would write them
+	imagesBefore string
+	// How many bytes an image's inspection has (as it is, when 0)
+	imagePad int
+	// What writes its answer to a client's list, when a test sets it
+	listWriter func(io.Writer)
+	// What it answers YorvoGate's lookup of an object with, by its path without the version, when a
+	// test sets it
+	objects map[string]string
+	// What writes its answer to a client's inspection, history, info or version, when a test sets it
+	answerWriter func(io.Writer)
+	// The same for a client's image list
+	imagesWriter func(io.Writer)
 	// Whether it's down (restarting): no answer at all
 	down bool
 	// The oldest API version it serves ("1.40" unless a test changes it), and a version answer
@@ -96,7 +119,102 @@ func (d *docker) allContainers() []fakeObject {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
+	if d.onlyExtra {
+		return slices.Clone(d.extra)
+	}
+
 	return append(append([]fakeObject{}, containers...), d.extra...)
+}
+
+func (d *docker) allNetworks() []fakeObject {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.onlyExtra {
+		return slices.Clone(d.extraNetworks)
+	}
+
+	return append(append([]fakeObject{}, networks...), d.extraNetworks...)
+}
+
+func (d *docker) allVolumes() []fakeObject {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.onlyExtra {
+		return slices.Clone(d.extraVolumes)
+	}
+
+	return append(append([]fakeObject{}, volumes...), d.extraVolumes...)
+}
+
+// ownList is a list of containers, networks or volumes a client asks for.
+var ownList = regexp.MustCompile(`^/v[0-9.]+/(containers/json|networks|volumes)$`)
+
+// labelled are the objects Docker's label filters match: every label given, whatever others they have.
+func labelled(objects []fakeObject, filters string) []fakeObject {
+	var f map[string][]string
+	_ = json.Unmarshal([]byte(filters), &f)
+
+	return slices.DeleteFunc(slices.Clone(objects), func(o fakeObject) bool {
+		return slices.ContainsFunc(f["label"], func(l string) bool {
+			k, v, valued := strings.Cut(l, "=")
+			got, has := o.labels[k]
+
+			return !has || valued && got != v
+		})
+	})
+}
+
+// listed is an object of a list as the fake Docker writes it: with a field YorvoGate doesn't know, and
+// spaces and a number a decoder would rewrite.
+func (o fakeObject) listed() string {
+	labels, _ := json.Marshal(o.labels)
+
+	return `{"Id": "` + o.id + `", "Name":"` + o.name + `", "Names":["/` + o.name + `"], "State":"exited", "Labels":` + string(labels) + `, "Later": {"size" : 1.50e3}}`
+}
+
+func (d *docker) writeImages(w io.Writer, list []map[string]any) {
+	d.mu.Lock()
+	before := d.imagesBefore
+	d.mu.Unlock()
+
+	encoded, _ := json.Marshal(list)
+	_, _ = io.WriteString(w, "["+before+string(encoded[1:])+"\n")
+}
+
+// list answers a client's list as Docker does: what its label filters match.
+func (d *docker) list(w http.ResponseWriter, r *http.Request) {
+	d.mu.Lock()
+	status, answer, write := d.listStatus, d.listAnswer, d.listWriter
+	d.mu.Unlock()
+
+	if write != nil {
+		write(w)
+
+		return
+	}
+
+	if status != 0 {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, answer)
+
+		return
+	}
+
+	objects := map[string]func() []fakeObject{"containers/json": d.allContainers, "networks": d.allNetworks, "volumes": d.allVolumes}[ownList.FindStringSubmatch(r.URL.Path)[1]]()
+
+	var entries []string
+	for _, o := range labelled(objects, r.URL.Query().Get("filters")) {
+		entries = append(entries, o.listed())
+	}
+
+	list := "[" + strings.Join(entries, ",") + "]"
+	if strings.HasSuffix(r.URL.Path, "/volumes") {
+		list = `{"Volumes":` + list + `,"Warnings":null}`
+	}
+
+	_, _ = io.WriteString(w, list)
 }
 
 // dockerInfoAnswer is Docker's whole /info, as Docker 29.9.2 on a hardened host answers it
@@ -328,8 +446,14 @@ func startDocker(t testing.TB) *docker {
 			return
 		}
 
+		d.mu.Lock()
+		writeAnswer := d.answerWriter
+		d.mu.Unlock()
+
 		// Answers a rule changes: the image list, and the shared network with every scope on it
 		switch {
+		case writeAnswer != nil:
+			writeAnswer(w)
 		case strings.HasSuffix(r.URL.Path, "/version"):
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"Version": "30.0.0", "ApiVersion": d.apiVersion(), "MinAPIVersion": "1.40", "Os": "linux", "Arch": "amd64",
@@ -344,13 +468,25 @@ func startDocker(t testing.TB) *docker {
 			})
 		case strings.HasSuffix(r.URL.Path, "/info"):
 			_, _ = w.Write([]byte(dockerInfoAnswer))
+		case r.Method == http.MethodGet && ownList.MatchString(r.URL.Path):
+			d.list(w, r)
 		case r.URL.Path == "/v1.56/images/json":
+			d.mu.Lock()
+			write := d.imagesWriter
+			d.mu.Unlock()
+
+			if write != nil {
+				write(w)
+
+				return
+			}
+
 			list := []map[string]any{}
 			for _, img := range images {
 				list = append(list, map[string]any{"Id": img.id, "RepoTags": img.tags, "RepoDigests": digests(img.tags)})
 			}
 
-			_ = json.NewEncoder(w).Encode(list)
+			d.writeImages(w, list)
 		case imageLookup.FindStringSubmatch(r.URL.Path) != nil:
 			// An inspection forwarded (not YorvoGate's own lookup): Docker's whole answer
 			img := findImage(imageLookup.FindStringSubmatch(r.URL.Path)[1])
@@ -395,6 +531,17 @@ func (d *docker) inspect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	d.mu.Lock()
+	lookupStatus, lookupAnswer := d.lookupStatus, d.lookupAnswer
+	d.mu.Unlock()
+
+	if lookupStatus != 0 && ownList.MatchString(r.URL.Path) {
+		w.WriteHeader(lookupStatus)
+		_, _ = io.WriteString(w, lookupAnswer)
+
+		return
+	}
+
 	// A list of containers, by their label (YorvoGate's own, of a scope's running containers)
 	if strings.HasSuffix(r.URL.Path, "/containers/json") {
 		var filters map[string][]string
@@ -413,17 +560,13 @@ func (d *docker) inspect(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		for _, c := range containers {
-			for _, l := range filters["label"] {
-				if k, v, _ := strings.Cut(l, "="); c.labels[k] == v {
-					state := "running"
-					if c.id == janeAgent {
-						state = "exited"
-					}
-
-					list = append(list, map[string]any{"Id": c.id, "Names": []string{"/" + c.name}, "State": state})
-				}
+		for _, c := range labelled(d.allContainers(), r.URL.Query().Get("filters")) {
+			state := "running"
+			if c.id == janeAgent {
+				state = "exited"
 			}
+
+			list = append(list, map[string]any{"Id": c.id, "Names": []string{"/" + c.name}, "State": state, "Labels": c.labels})
 		}
 
 		_ = json.NewEncoder(w).Encode(list)
@@ -434,7 +577,7 @@ func (d *docker) inspect(w http.ResponseWriter, r *http.Request) {
 	// Every network and volume, with their labels (the taken names a scope status lists)
 	if strings.HasSuffix(r.URL.Path, "/networks") {
 		list := []map[string]any{}
-		for _, n := range networks {
+		for _, n := range labelled(d.allNetworks(), r.URL.Query().Get("filters")) {
 			list = append(list, map[string]any{"Id": n.id, "Name": n.name, "Labels": n.labels})
 		}
 
@@ -445,7 +588,7 @@ func (d *docker) inspect(w http.ResponseWriter, r *http.Request) {
 
 	if strings.HasSuffix(r.URL.Path, "/volumes") {
 		list := []map[string]any{}
-		for _, v := range volumes {
+		for _, v := range labelled(d.allVolumes(), r.URL.Query().Get("filters")) {
 			list = append(list, map[string]any{"Name": v.name, "Labels": v.labels})
 		}
 
@@ -461,7 +604,7 @@ func (d *docker) inspect(w http.ResponseWriter, r *http.Request) {
 			list = append(list, map[string]any{"Id": img.id, "RepoTags": img.tags})
 		}
 
-		_ = json.NewEncoder(w).Encode(list)
+		d.writeImages(w, list)
 
 		return
 	}
@@ -523,7 +666,27 @@ func (d *docker) inspect(w http.ResponseWriter, r *http.Request) {
 			answer["Descriptor"] = map[string]any{"mediaType": "application/vnd.oci.image.index.v1+json", "digest": digest, "size": 1609}
 		}
 
+		d.mu.Lock()
+		size := d.imagePad
+		d.mu.Unlock()
+
+		if size > 0 {
+			answer["Pad"] = ""
+			bare, _ := json.Marshal(answer)
+			answer["Pad"] = strings.Repeat("p", size-len(bare))
+		}
+
 		_ = json.NewEncoder(w).Encode(answer)
+
+		return
+	}
+
+	d.mu.Lock()
+	object, ok := d.objects[strings.TrimPrefix(r.URL.Path, "/v1.56")]
+	d.mu.Unlock()
+
+	if ok {
+		_, _ = io.WriteString(w, object)
 
 		return
 	}
@@ -682,10 +845,12 @@ func gateAndDefaults(t testing.TB, d *docker, listener string, log *slog.Logger)
 		t.Fatal(err)
 	}
 
-	// A scope whose owner label has another key than the others', so an object can carry both
-	// (ownership_sites_test.go).
-	if err := os.WriteFile(filepath.Join(scopes, "ci.json"), []byte(ciScope), 0o600); err != nil {
-		t.Fatal(err)
+	// Scopes whose owner labels have other keys than the others', so an object can carry two or three
+	// (ownership_sites_test.go, lists_test.go).
+	for name, file := range map[string]string{"ci.json": ciScope, "team.json": teamScope} {
+		if err := os.WriteFile(filepath.Join(scopes, name), []byte(file), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	c, err := config.Parse([]byte(`
@@ -969,5 +1134,45 @@ func TestDockerNotAnsweringIsSaid(t *testing.T) {
 
 	if status, answer := send(t, server, "GET", "/v1.56/version", "", nil); status != http.StatusBadGateway || !strings.Contains(message(t, answer), "Docker didn't answer") {
 		t.Errorf("%d %s", status, answer)
+	}
+}
+
+// What creates an object is at most maxCreateBody, whatever body_limit says, and within a smaller one;
+// nothing else is held to it.
+func TestACreatesBodyIsBoundedWhateverTheLimit(t *testing.T) {
+	limit := fixtureBodyLimit
+
+	t.Cleanup(func() { fixtureBodyLimit = limit })
+
+	padded := func(body string, size int) string { return body + strings.Repeat(" ", size-len(body)) }
+
+	creates := map[string]string{
+		"/v1.56/containers/create?name=jane-php-1": encode(compose()),
+		"/v1.56/networks/create":                   `{"Name":"jane_new","IPAM":{"Config":[{"Subnet":"10.213.0.32/27"}]},"Labels":{"com.docker.compose.project":"jane"}}`,
+		"/v1.56/volumes/create":                    `{"Name":"jane_new","Labels":{"com.docker.compose.project":"jane"}}`,
+	}
+
+	for _, c := range []struct{ limit, most int }{{8 << 20, maxCreateBody}, {1 << 20, 1 << 20}} {
+		fixtureBodyLimit = c.limit
+		d := startDocker(t)
+		server := gate(t, d, "sites")
+
+		for path, body := range creates {
+			if status, answer := send(t, server, "POST", path, padded(body, c.most), asJane); status != http.StatusOK {
+				t.Errorf("body_limit %d, %s of %d bytes: %d %.300s", c.limit, path, c.most, status, answer)
+			}
+
+			before := d.count()
+			status, answer := send(t, server, "POST", path, padded(body, c.most+1), asJane)
+
+			if status != http.StatusRequestEntityTooLarge || !strings.Contains(answer, "yorvogate: the request's body is larger than "+strconv.Itoa(c.most)+" bytes") || d.count() != before {
+				t.Errorf("body_limit %d, %s of one byte more: %d %.300s", c.limit, path, status, answer)
+			}
+		}
+
+		// An exec's isn't in any list
+		if status, answer := send(t, server, "POST", "/v1.56/containers/jane-php-1/exec", padded(`{"Cmd":["true"]}`, c.limit), asJane); status != http.StatusOK {
+			t.Errorf("body_limit %d, an exec of as many bytes: %d %.300s", c.limit, status, answer)
+		}
 	}
 }

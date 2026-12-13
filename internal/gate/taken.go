@@ -30,7 +30,7 @@ type Taken struct {
 func TakenFrom(ctx context.Context, d *Docker, version string, s *scope.Scope) ([]Taken, error) {
 	var taken []Taken
 
-	add := func(kind, name string, labels map[string]string) {
+	note := func(kind, name string, labels map[string]string) {
 		name = strings.TrimPrefix(name, "/")
 		if !s.Names(name) || s.Builds(name) {
 			return
@@ -41,44 +41,21 @@ func TakenFrom(ctx context.Context, d *Docker, version string, s *scope.Scope) (
 		}
 	}
 
-	var containers []struct {
-		Names  []string
-		Labels map[string]string
-	}
-	if _, err := d.fetch(ctx, version, "/containers/json?all=1", &containers); err != nil {
-		return nil, err
-	}
+	for _, kind := range []string{"container", "network", "volume"} {
+		err := d.list(ctx, version, kind, "", nil, func(o listed) {
+			if kind != "container" {
+				note(kind, o.Name, o.Labels)
 
-	for _, c := range containers {
-		for _, n := range c.Names {
-			add("container", n, c.Labels)
+				return
+			}
+
+			for _, n := range o.Names {
+				note(kind, n, o.Labels)
+			}
+		})
+		if err != nil {
+			return nil, err
 		}
-	}
-
-	var networks []struct {
-		Name   string
-		Labels map[string]string
-	}
-	if _, err := d.fetch(ctx, version, "/networks", &networks); err != nil {
-		return nil, err
-	}
-
-	for _, n := range networks {
-		add("network", n.Name, n.Labels)
-	}
-
-	var volumes struct {
-		Volumes []struct {
-			Name   string
-			Labels map[string]string
-		}
-	}
-	if _, err := d.fetch(ctx, version, "/volumes", &volumes); err != nil {
-		return nil, err
-	}
-
-	for _, v := range volumes.Volumes {
-		add("volume", v.Name, v.Labels)
 	}
 
 	slices.SortFunc(taken, func(a, b Taken) int { return strings.Compare(a.Kind+" "+a.Name, b.Kind+" "+b.Name) })

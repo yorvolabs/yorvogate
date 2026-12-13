@@ -1,6 +1,7 @@
 package scope
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -33,6 +34,44 @@ func TestOwnsAlone(t *testing.T) {
 	} {
 		if got := jane.OwnsAlone(*labels); got != want {
 			t.Errorf("%v: OwnsAlone=%v, want %v (Owns=%v, OwnedByAnother=%v)", *labels, got, want, jane.Owns(*labels), jane.OwnedByAnother(*labels))
+		}
+	}
+}
+
+// What else owns an object is every other scope's owner label on it, in one order whatever the map's;
+// another scope is named as its owner even beside the scope's own label.
+func TestOtherOwners(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "jane", scopeFile("jane", "jane", "quire-sites/jane/"))
+	write(t, dir, "ci", strings.Replace(scopeFile("job-7", "ci", "ci/"), "com.docker.compose.project", "example.ci.job", 1))
+	write(t, dir, "team", strings.Replace(scopeFile("blue", "team", "team/"), "com.docker.compose.project", "example.team", 1))
+
+	jane, err := testStore(t, dir, false).Get("jane")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct {
+		labels map[string]string
+		others []Label
+		owner  string
+	}{
+		{map[string]string{"com.docker.compose.project": "jane"}, nil, ""},
+		{map[string]string{"com.docker.compose.project": "jane", "example.ci.job": "job-8"}, nil, ""},
+		{map[string]string{"com.docker.compose.project": "jane", "example.ci.job": "job-7"}, []Label{{"example.ci.job", "job-7"}}, "scope ci"},
+		{map[string]string{"example.team": "blue", "com.docker.compose.project": "jane", "example.ci.job": "job-7"}, []Label{{"example.ci.job", "job-7"}, {"example.team", "blue"}}, "scope ci"},
+		{map[string]string{"example.team": "blue"}, []Label{{"example.team", "blue"}}, "scope team"},
+		{map[string]string{"com.docker.compose.project": "gone"}, nil, "com.docker.compose.project=gone"},
+		{nil, nil, ""},
+	} {
+		for range 10 {
+			if got := jane.OtherOwners(c.labels); !slices.Equal(got, c.others) {
+				t.Fatalf("%v: other owners %v, want %v", c.labels, got, c.others)
+			}
+		}
+
+		if got := jane.OtherOwner(c.labels); got != c.owner {
+			t.Errorf("%v: owner %q, want %q", c.labels, got, c.owner)
 		}
 	}
 }

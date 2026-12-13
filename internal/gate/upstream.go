@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -59,59 +58,57 @@ func NewUpstream(c *config.Config, log *slog.Logger) *Upstream {
 				res.Header.Set("Api-Version", clamp(v, highest))
 			}
 
-			change, ok := res.Request.Context().Value(answerKey{}).(func([]byte) ([]byte, error))
+			rule, ok := res.Request.Context().Value(answerKey{}).(answerRule)
 			if versionPath.MatchString(res.Request.URL.Path) && res.Request.Method == http.MethodGet {
 				// Every listener's: the API versions both serve; then a scope's rule, if it has one
-				rule, ruled := change, ok
-				change, ok = func(body []byte) ([]byte, error) {
+				change := rule.change
+				rule.change, ok = func(body []byte) ([]byte, error) {
 					body, err := versionAnswer(body, lowest, highest)
-					if err != nil || !ruled {
+					if err != nil || change == nil {
 						return body, err
 					}
 
-					return rule(body)
+					return change(body)
 				}, true
 			}
 
-			stream, streamed := res.Request.Context().Value(answerStreamKey{}).(func(io.Reader) ([]byte, error))
+			filter, streamed := res.Request.Context().Value(answerStreamKey{}).(listFilter)
 
 			if !ok && !streamed || res.StatusCode != http.StatusOK {
 				return nil
 			}
 
-			var changed []byte
-
 			if streamed {
-				// A list of the host's objects: read as it comes, only the scope's kept
-				var err error
+				// A list: each entry that's the scope's is passed on as it's read. A fault once the
+				// answer has started cuts the connection, so half a list never looks whole.
+				list := newFilteredList(res.Request.Context(), res.Body, filter)
+				res.Body = list
 
-				changed, err = stream(res.Body)
-				_ = res.Body.Close()
-
+				length, err := list.begin()
 				if err != nil {
-					return err
-				}
-			} else {
-				// One object's: read whole, within its bound
-				body, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer+1))
-				_ = res.Body.Close()
-
-				if err != nil {
+					// The proxy closes the body
 					return err
 				}
 
-				if int64(len(body)) > maxAnswer {
-					return answerTooLarge("over %d bytes", maxAnswer)
+				res.ContentLength = int64(length)
+				res.Header.Del("Content-Length")
+				res.Header.Del("Content-Encoding")
+
+				if length >= 0 {
+					res.Header.Set("Content-Length", strconv.Itoa(length))
 				}
 
-				if changed, err = change(body); err != nil {
-					return err
-				}
+				return nil
 			}
 
-			res.Body = io.NopCloser(bytes.NewReader(changed))
-			res.ContentLength = int64(len(changed))
-			res.Header.Set("Content-Length", strconv.Itoa(len(changed)))
+			// One object's: read whole, within its bound
+			answer, err := rule.apply(res.Request.Context(), res.Body)
+			if err != nil {
+				return err
+			}
+
+			res.Body, res.ContentLength = answer, answer.Size()
+			res.Header.Set("Content-Length", strconv.FormatInt(answer.Size(), 10))
 			res.Header.Del("Content-Encoding")
 
 			return nil
@@ -123,6 +120,10 @@ func NewUpstream(c *config.Config, log *slog.Logger) *Upstream {
 			var refused *refusal
 			if errors.As(err, &refused) {
 				log.Warn("Docker's answer not passed on", "method", r.Method, "path", cut(r.URL.EscapedPath(), 256), "code", refused.code, "reason", refused.reason)
+				if refused.retryAfter > 0 {
+					w.Header().Set("Retry-After", strconv.Itoa(refused.retryAfter))
+				}
+
 				answerRefusal(w, refused)
 
 				return
@@ -201,21 +202,21 @@ func versionAnswer(body []byte, lowest, highest route.Version) ([]byte, error) {
 				var details map[string]json.RawMessage
 				if json.Unmarshal(component["Details"], &details) == nil && details != nil {
 					fix(details)
-					component["Details"], _ = json.Marshal(details)
+					component["Details"], _ = encodeJSON(details)
 				}
 			}
 
-			answer["Components"], _ = json.Marshal(components)
+			answer["Components"], _ = encodeJSON(components)
 		}
 	}
 
-	return json.Marshal(answer)
+	return encodeJSON(answer)
 }
 
-// answerKey carries, in a forwarded request's context, the change a rule makes to Docker's answer.
+// answerKey carries, in a forwarded request's context, the answerRule Docker's answer goes through.
 type answerKey struct{}
 
-// answerStreamKey carries the change a rule makes to Docker's answer as it's read.
+// answerStreamKey carries the listFilter a rule has Docker's answer go through.
 type answerStreamKey struct{}
 
 // maxAnswer bounds an answer of one object's that a rule changes (an inspection, info): kilobytes.
@@ -225,4 +226,20 @@ var maxAnswer int64 = 16 << 20
 // becomes a stream both ways once Docker accepts it.
 func (u *Upstream) Forward(w http.ResponseWriter, r *http.Request) {
 	u.proxy.ServeHTTP(w, r)
+}
+
+// encodeJSON is json.Marshal, but for "<", ">" and "&", which it leaves as they are: escaped, each
+// takes six bytes, and a scope chooses how many there are.
+func encodeJSON(v any) ([]byte, error) {
+	var b bytes.Buffer
+
+	encoder := json.NewEncoder(&b)
+	encoder.SetEscapeHTML(false)
+
+	if err := encoder.Encode(v); err != nil {
+		return nil, err
+	}
+
+	// Without the line's end the encoder adds
+	return b.Bytes()[:b.Len()-1], nil
 }
