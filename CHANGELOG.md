@@ -4,6 +4,27 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [0.5.2-rc.1] - 2026-12-13
+
+A release candidate of 0.5.2, to try its security fixes on real hosts before 0.5.2. It isn't for production. It fixes security flaws in 0.5.1 and earlier (below). No configuration, scope-file or state-file change is needed, but four kinds of request that 0.5.1 allowed can be refused: those that check an image with over 1 MiB of labels, those that create something with a body over 4 MiB, many at once on objects with over 64 KiB of labels, and a prune that Docker can't limit to what is the scope's alone.
+
+### Security
+
+- **A scope's lists showed, and its prunes could remove, objects that another scope's label also marks** (0.5.1 and earlier, where scopes' owner labels use different keys). Docker picks what it lists and prunes by one scope's label, and a scope may label what it creates for a scope that comes later. Lists, the counts in `/info` and prunes now have only what is the scope's alone, as requests that name an object did already. A prune that Docker can't limit to that is refused, and removes nothing ([how it works](https://github.com/yorvolabs/yorvogate/blob/v0.5.2-rc.1/docs/configuration.md#an-object-two-scopes-labels-mark)). Deployments whose scopes share one owner-label key weren't affected.
+- **One scope's large objects could make other scopes' requests fail** (0.5.1 and earlier, whatever the owner labels). An image with very large labels made every scope's image list and `/info` fail, and many requests at once for objects with large labels could use up YorvoGate's memory. Nothing was shown or removed. YorvoGate now leaves an image that large out, and a scope holds one large answer, and has one request decided on with large objects, at once. Its others wait, 30 seconds at most, and are then refused with the new reason code `scope.large-entry`; another scope's don't wait for them.
+
+### Changed
+
+- **Breaking: an image that Docker describes in over 1 MiB (its labels, mostly) is left out of image lists and counts,** with a warning in the log, and a request that has to check one is refused with `daemon.answer-too-large` ([how to find them](https://github.com/yorvolabs/yorvogate/blob/v0.5.2-rc.1/docs/configuration.md#an-image-too-large-to-list)).
+- **Breaking: a body that creates a container, a network or a volume is at most 4 MiB,** even where `body_limit` is larger.
+- Scope status lists an object that another scope's label also marks under `taken`, for the operator to remove.
+- Docker's lists are read and passed on one entry at a time, with a limit of 32 MiB an entry and none on the whole list. An answer that fails once it has started is cut, never ended as if it were complete.
+- What YorvoGate rewrites of an answer or a body keeps `<`, `>` and `&` as they are, instead of escaping them.
+- A request whose scope no longer allows it has one second left to write to its client.
+- The removal of an expired scope reads each object's labels again just before it removes it.
+- The log says what a prune left out: `other_owners_objects` and `other_owners_total`.
+- Alerts on refusals should filter the log by `msg` (`refused`, `auth failed`), not by level: other lines are warnings too, the new `images left out` among them. The documentation of 0.5.1 said that none were.
+
 ## [0.5.1] - 2026-12-12
 
 YorvoGate 0.5.1 fixes security flaws in 0.5.0 and earlier (below, and the advisory [GHSA-4qjq-q5mg-84g8](https://github.com/yorvolabs/yorvogate/security/advisories/GHSA-4qjq-q5mg-84g8)), and is built with Go 1.27.5: update from 0.5.0. No configuration, scope-file or state-file format changed. One of its changes refuses archives that 0.5.0 loaded: an image saved by Docker 24 or earlier, with a layer shared between its images, has to be saved again with Docker 25 or later. Its notes include those of 0.5.1-rc.1 and rc.2, which it replaces.
@@ -260,7 +281,8 @@ The first release.
 - **Every decision logged** as JSON; every refusal a Docker-style error that says why.
 - **Releases:** an image for x86_64 and arm64 (static, on distroless, as a user without privileges), with its SBOM and build provenance; reproducible binaries with signed checksums. The image of this release isn't signed: image signatures start with 0.2.0.
 
-[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v0.5.2-rc.1...HEAD
+[0.5.2-rc.1]: https://github.com/yorvolabs/yorvogate/compare/v0.5.1...v0.5.2-rc.1
 [0.5.1]: https://github.com/yorvolabs/yorvogate/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/yorvolabs/yorvogate/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/yorvolabs/yorvogate/compare/v0.3.0...v0.4.0
