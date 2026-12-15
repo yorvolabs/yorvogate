@@ -1,0 +1,1 @@
+{"version": 1, "peer_uids": [1000, 1001], "owner": {"label": "com.docker.compose.project", "value": "bob"}, "prefixes": ["bob-"]}

@@ -41,9 +41,9 @@ If you're not sure whether something is covered, ask us at [security@yorvolabs.c
 
 ## Supported versions
 
-Until 1.0, security fixes go into the latest release only: update to it. After 1.0, the latest minor version receives security fixes, and the previous minor receives them for six months after its successor is released.
+Until 1.0, security fixes go into the latest release only: update to it. From 1.0, the latest minor version receives security fixes, and the previous minor receives them for six months after its successor is released. A minor that its notes name a long-term support release receives security fixes, and certification of new Docker Engine majors, for 24 months after its release.
 
-The configuration and scope file formats are versioned ([formats and versions](docs/configuration.md#formats-and-versions)): before 1.0, a breaking change to either ships only in a minor release, never in a patch release, so a security fix in a patch release never requires a change to your files.
+A security fix never requires a change to your configuration or scope files: every 1.x reads 1.0's ([compatibility](docs/compatibility.md)). A fix may refuse a request that an earlier release allowed, in a patch release too, when the request reaches beyond its scope. Its notes say so, in a `Breaking (security)` entry with the reason code.
 
 Releases are signed: check the signature names the version you install (see "Installing" in the [README](README.md)).
 

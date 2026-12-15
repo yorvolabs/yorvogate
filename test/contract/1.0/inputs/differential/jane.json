@@ -1,0 +1,7 @@
+{
+	"version": 1,
+	"token_sha256": "{token_sha256}",
+	"owner": {"label": "com.docker.compose.project", "value": "jane"},
+	"prefixes": ["jane-", "jane_"],
+	"images": ["quire-sites/jane/"]
+}

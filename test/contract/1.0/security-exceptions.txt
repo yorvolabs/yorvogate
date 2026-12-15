@@ -1,0 +1,5 @@
+# The only file of test/contract/1.0 that 1.x adds to: a request of decisions.txt that a 1.x
+# refuses, because it reaches beyond its scope (a security fix may refuse it in any release, patch
+# included). Each row: <endpoint> | <request> | refuse <status> <code> | <version> | <advisory or none>.
+# The version's CHANGELOG section must have a Breaking (security) entry with the code (and the
+# advisory). Rows are only added; a configuration or scope file 1.0 reads is never refused this way.

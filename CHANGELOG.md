@@ -4,6 +4,15 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+
+- [docs/compatibility.md](docs/compatibility.md): what every 1.x keeps from 1.0, namely the configuration, scope and state file formats, what YorvoGate gives, its own endpoint, reason codes, the command line, metrics and the Docker API versions; the one exception, for security fixes; and what isn't covered. Tests hold each part to what 1.0 has. SECURITY.md says how long a 1.x minor, and a long-term support minor, gets security fixes.
+- A configuration key deprecated in a 1.x is named by `yorvogate check` and in the log of each load, and works until 2.0. None is deprecated.
+
+### Changed
+
+- A state file with fields this build doesn't know, which a later release added, is read and kept: YorvoGate keeps the claims it knows, writes the other fields back as they were, and names them once in the log (`state file`, `kept`). Before, such a file held nothing.
+
 ## [0.5.2] - 2026-12-15
 
 YorvoGate 0.5.2 fixes security flaws in 0.5.1 and earlier (below, and the advisory [GHSA-5fx9-6wcq-2fmp](https://github.com/yorvolabs/yorvogate/security/advisories/GHSA-5fx9-6wcq-2fmp)): update from 0.5.1. No configuration, scope-file or state-file change is needed, but four kinds of request that 0.5.1 allowed can be refused: those that check an image with over 1 MiB of labels, those that create something with a body over 4 MiB, many at once on objects with over 64 KiB of labels, and a prune that Docker can't limit to what is the scope's alone. Its notes include those of 0.5.2-rc.1, which it replaces.

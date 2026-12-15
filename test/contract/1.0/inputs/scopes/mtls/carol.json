@@ -1,0 +1,1 @@
+{"version": 1, "certificates": [{"sha256": "368c3387fc9b5ce6ab156ad952031f52bc9154e89a727020cd314f8910a21823"}], "owner": {"label": "org.example.tenant", "value": "carol"}, "prefixes": ["carol-"], "images": ["registry.example.com/carol/"]}

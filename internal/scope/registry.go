@@ -65,6 +65,8 @@ type Registry struct {
 	// The scopes whose removal has started, by name, and when: read from the state file once, kept
 	// there, gone with the scope's last file
 	removing map[string]time.Time
+	// What the state file holds that this build doesn't know, kept and written back as it was
+	extra    stateExtra
 	stateErr error
 	writeErr error
 	missing  []string
@@ -169,7 +171,7 @@ func (r *Registry) Reload() error {
 	defer r.mu.Unlock()
 
 	if !r.heldRead {
-		r.held, r.removing, r.stateErr = readState(r.state)
+		r.held, r.removing, r.extra, r.stateErr = readState(r.state)
 		r.heldRead = true
 	}
 
@@ -218,10 +220,12 @@ func (r *Registry) Reload() error {
 
 	if !equalHeld(held, r.held) || removed {
 		r.held = held
+		// What was kept for a scope whose claims went goes with them
+		r.extra = r.extra.only(held)
 
 		if r.state != "" && !r.readOnly {
 			// The snapshot is in use either way; StateProblem tells the error until a write works.
-			r.writeErr = writeState(r.state, held, r.removing)
+			r.writeErr = writeState(r.state, held, r.removing, r.extra)
 		}
 	}
 
@@ -249,7 +253,7 @@ func (r *Registry) StartRemoval(name string) error {
 
 	r.removing[name] = time.Now().UTC().Truncate(time.Second)
 
-	if err := writeState(r.state, r.held, r.removing); err != nil {
+	if err := writeState(r.state, r.held, r.removing, r.extra); err != nil {
 		delete(r.removing, name)
 
 		return err
@@ -293,6 +297,15 @@ func (r *Registry) StateProblem() error {
 	defer r.mu.Unlock()
 
 	return errors.Join(r.stateErr, r.writeErr)
+}
+
+// StateKept names the fields of the state file read at the start that this build doesn't know,
+// which it keeps and writes back as they were (a later release's, after a rollback).
+func (r *Registry) StateKept() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return r.extra.only(r.held).Names()
 }
 
 // Reserved names the scopes whose files exist but aren't valid now, whose last valid claims are

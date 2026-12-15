@@ -1,0 +1,24 @@
+# The metrics 1.0 serves: name, type, and the names of its labels (- for none). Every 1.x serves
+# each, of the same type, with at least these labels. Never edited in 1.x.
+yorvogate_requests_total counter listener,endpoint,outcome
+yorvogate_refusals_total counter listener,code,scope
+yorvogate_auth_failures_total counter listener,cause
+yorvogate_docker_errors_total counter listener
+yorvogate_auth_log_dropped_total counter -
+yorvogate_limit_log_dropped_total counter -
+yorvogate_decision_seconds histogram listener
+yorvogate_docker_seconds histogram listener
+yorvogate_streams_open gauge listener
+yorvogate_requests_in_flight gauge listener,scope
+yorvogate_spool_bytes gauge of
+yorvogate_spool_loads gauge of
+yorvogate_scopes gauge listener,state
+yorvogate_docker_up gauge -
+yorvogate_docker_defaults_safe gauge -
+yorvogate_build_info gauge version,api_min,api_max
+yorvogate_config_reloads_total counter result
+yorvogate_config_last_reload_success gauge -
+yorvogate_approvals_total counter listener,event
+yorvogate_expiry_removals_total counter kind,result
+yorvogate_approvals_pending gauge -
+yorvogate_config_info gauge sha256

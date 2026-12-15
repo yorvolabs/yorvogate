@@ -794,3 +794,50 @@ func TestTheStateFileLogLevel(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// Fields of a later release that a state file keeps are named once, at INFO: not a problem.
+func TestTheStateFilesKeptFieldsAreLoggedOnce(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(filepath.Join(dir, "jane.json"), []byte(`{`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(state, []byte(`{"version": 2, "added": 1, "scopes": {"jane": {"owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-"], "ports": [80]}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	registry := scope.NewRegistry([]scope.Folder{{Listener: "sites", Dir: dir}}, state)
+	if err := registry.Reload(); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	reported := map[string]string{}
+	report(&config.Config{}, registry, reported, nil, slog.New(slog.NewJSONHandler(&out, nil)))
+	report(&config.Config{}, registry, reported, nil, slog.New(slog.NewJSONHandler(&out, nil)))
+
+	var kept []string
+	for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		var line struct {
+			Level string `json:"level"`
+			Msg   string `json:"msg"`
+			Kept  string `json:"kept"`
+		}
+		if err := json.Unmarshal([]byte(l), &line); err != nil {
+			t.Fatalf("%v: %q", err, l)
+		}
+
+		if line.Kept != "" {
+			if line.Msg != "state file" || line.Level != "INFO" {
+				t.Errorf("%+v", line)
+			}
+
+			kept = append(kept, line.Kept)
+		}
+	}
+
+	if want := "added, scopes.jane.ports"; len(kept) != 1 || kept[0] != want {
+		t.Errorf("kept lines %q, want one: %q", kept, want)
+	}
+}

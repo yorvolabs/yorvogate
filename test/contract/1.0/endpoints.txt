@@ -1,0 +1,24 @@
+# YorvoGate's own endpoint as 1.0 answers it, with scope jane loaded on listener sites, a second
+# scoped listener other, and a trusted listener server: the listener asked, the method, the path
+# and query ({sha256} is jane's file's), and the status. Every 1.x answers each the same. Never
+# edited in 1.x. A wait for a phase or the absence that doesn't come answers 408 (jane has no expiry).
+server GET /_yorvogate/v1/scopes/jane?listener=sites 200
+server GET /_yorvogate/v1/scopes/jane?listener=sites&sha256={sha256} 200
+server GET /_yorvogate/v1/scopes/jane?listener=sites&phase=active 408
+server GET /_yorvogate/v1/scopes/jane?listener=sites&sha256={sha256}&phase=active 408
+server GET /_yorvogate/v1/scopes/nobody?listener=sites 200
+server GET /_yorvogate/v1/scopes/jane?listener=other 200
+server GET /_yorvogate/v1/scopes/jane?listener=sites&absent 408
+server GET /_yorvogate/v1/scopes/jane 400
+server GET /_yorvogate/v1/scopes/jane?listener=server 400
+server GET /_yorvogate/v1/scopes/jane?listener=nope 400
+server GET /_yorvogate/v1/scopes/jane?listener=sites&sha256=abc 400
+server GET /_yorvogate/v1/scopes/jane?listener=sites&absent=1 400
+server GET /_yorvogate/v1/scopes/jane?listener=sites&listener=other 400
+server GET /_yorvogate/v1/scopes/jane?listener=sites&phase=sleeping 400
+server GET /_yorvogate/v1/scopes/jane?listener=sites&x-not-a-parameter=1 400
+server GET /_yorvogate/v1/scopes/JANE?listener=sites 404
+server GET /_yorvogate/v1/other 404
+server POST /_yorvogate/v1/scopes/jane?listener=sites 405
+server PUT /_yorvogate/v1/scopes/jane?listener=sites 405
+sites GET /_yorvogate/v1/scopes/jane?listener=sites 403

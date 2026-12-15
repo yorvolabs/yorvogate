@@ -1,0 +1,13 @@
+# The differential suite's configuration: {upstream}, {scopes} and {spool} are the test's own.
+version: 1
+upstream: unix://{upstream}
+spool: {dir: {spool}}
+listeners:
+  - name: sites
+    address: tcp://127.0.0.1:2376
+    mode: scoped
+    scopes: {scopes}
+    containers:
+      drop_all_capabilities: true
+      no_new_privileges: true
+      protected_images: [quire-sites/]

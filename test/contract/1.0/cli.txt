@@ -1,0 +1,18 @@
+# The command line 1.0 has. Every 1.x has each command, subcommand and flag, with the same meaning,
+# type and default, each flag taken as -name and as --name, and the same exit codes. More may be
+# added. Never edited in 1.x.
+command serve
+command check
+command version
+command approvals
+subcommand approvals list
+subcommand approvals show ID
+subcommand approvals approve ID
+subcommand approvals deny ID
+flag config string /etc/yorvogate/yorvogate.yaml
+flag docker bool false
+flag json bool false
+flag by string
+exit 0 it did what was asked
+exit 1 a check, a serve or an approval that failed
+exit 2 a usage error: no command, an unknown command, or a flag that isn't one
