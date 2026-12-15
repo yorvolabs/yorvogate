@@ -1,8 +1,8 @@
 #!/bin/sh
 # Whether a version tag may be released: a release tag's form (vX.Y.Z or vX.Y.Z-rc.N), annotated and
 # signed by a key in .github/release-signers as main lists them (a tag's own commit can't add its
-# signer), on a commit of main, with the changelog's section for its version. Whether CI passed on it
-# is the Release workflow's next step.
+# signer), on a commit of main, after v1.0.0-rc.1 from 1.x on, with the changelog's section for its
+# version. Whether CI passed on it is the Release workflow's next step.
 # Usage: .github/release-check.sh v0.4.0
 set -eu
 
@@ -47,6 +47,19 @@ if ! git merge-base --is-ancestor "$commit" origin/main; then
 	echo "::error::The tag's commit $commit isn't on main."
 	exit 1
 fi
+
+# test/contract/1.0 is frozen as 1.0.0-rc.1 has it (test/ci/contract-frozen.sh): every release
+# after it must come after it, or the check would have no tag to hold the folder to
+case $tag in
+v0.* | v1.0.0-rc.1) ;;
+*)
+	if ! git fetch --quiet --no-tags --force origin "refs/tags/v1.0.0-rc.1:refs/tags/v1.0.0-rc.1" ||
+		! git merge-base --is-ancestor "refs/tags/v1.0.0-rc.1^{commit}" "$commit"; then
+		echo "::error::$tag needs v1.0.0-rc.1 before it, on its commit's history: 1.0's contract is held to that tag, so 1.x starts with it."
+		exit 1
+	fi
+	;;
+esac
 
 version=${tag#v}
 

@@ -135,6 +135,8 @@ jobs:
         run: test/ci/gate-mutation-test.sh
       - name: 1.0's contract is as 1.0.0-rc.1 has it
         run: test/ci/contract-frozen.sh
+      - name: The release check refuses a 1.x release before 1.0.0-rc.1
+        run: test/ci/release-check-test.sh
 
   image:
     name: Image
