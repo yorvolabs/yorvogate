@@ -106,6 +106,8 @@ type docker struct {
 	answerWriter func(io.Writer)
 	// The same for a client's image list
 	imagesWriter func(io.Writer)
+	// How many bytes those writers have written: once it stops growing, every answer is at rest
+	written atomic.Int64
 	// Whether it's down (restarting): no answer at all
 	down bool
 	// The oldest API version it serves ("1.40" unless a test changes it), and a version answer

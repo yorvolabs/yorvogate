@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,6 +40,8 @@ func janes(size int) string {
 // pieces, so what's held of an entry is the gate's.
 func (d *docker) listsOf(entry string, n int, end string) {
 	write := func(w io.Writer) {
+		w = writtenTo{w, &d.written}
+
 		for i := range n {
 			before := ","
 			if i == 0 {
@@ -103,10 +106,38 @@ func slotTaken(g *Gate, scope string, want bool) bool {
 	}
 }
 
+// writtenTo is a writer that adds what it writes to n.
+type writtenTo struct {
+	io.Writer
+	n *atomic.Int64
+}
+
+func (c writtenTo) Write(p []byte) (int, error) {
+	n, err := c.Writer.Write(p)
+	c.n.Add(int64(n))
+
+	return n, err
+}
+
+// settled waits until the fake Docker has written nothing for a while: every answer it gives is then
+// as far as the gate lets it go. It gives up at the deadline.
+func (d *docker) settled(deadline time.Time) {
+	for last := d.written.Load(); time.Now().Before(deadline); {
+		time.Sleep(300 * time.Millisecond)
+
+		now := d.written.Load()
+		if now == last {
+			return
+		}
+
+		last = now
+	}
+}
+
 // heldUnread is what 60 requests of jane's hold, whose answers she doesn't read: at rest, once their
-// connections' buffers are full. Until then it's more, for as long as the machine takes, so it's
-// measured until it's at most most, for 30 seconds.
-func heldUnread(t *testing.T, server *httptest.Server, path string, most int64) int64 {
+// connections' buffers are full and Docker writes no more (30 seconds at most). It's measured a few
+// times, until it's at most most, since what's let go may take a collection or two to free.
+func heldUnread(t *testing.T, d *docker, server *httptest.Server, path string, most int64) int64 {
 	t.Helper()
 
 	var before, after runtime.MemStats
@@ -129,17 +160,20 @@ func heldUnread(t *testing.T, server *httptest.Server, path string, most int64) 
 	defer asked.Wait()
 	defer cancel()
 
-	for deadline := time.Now().Add(30 * time.Second); ; {
-		time.Sleep(3 * time.Second)
+	d.settled(time.Now().Add(30 * time.Second))
+
+	for tries := 1; ; tries++ {
 		runtime.GC()
 		runtime.ReadMemStats(&after)
 
 		held := int64(after.HeapAlloc) - int64(before.HeapAlloc)
 		t.Logf("%d KiB held by 60 unread answers", held>>10)
 
-		if held <= most || time.Now().After(deadline) {
+		if held <= most || tries == 10 {
 			return held
 		}
+
+		d.settled(time.Now().Add(30 * time.Second))
 	}
 }
 
@@ -164,7 +198,7 @@ func TestWhatUnreadListsCost(t *testing.T) {
 			d.listsOf(c.entry, 41+(64<<20)/len(c.entry), "]")
 			server := gate(t, d, "sites")
 
-			if held := heldUnread(t, server, c.path, c.most); held > c.most {
+			if held := heldUnread(t, d, server, c.path, c.most); held > c.most {
 				t.Errorf("%d MiB held of entries of %d KiB, want at most %d", held>>20, len(c.entry)>>10, c.most>>20)
 			}
 		})
@@ -451,6 +485,7 @@ func (d *docker) answers(answer string) {
 	defer d.mu.Unlock()
 
 	d.answerWriter = func(w io.Writer) {
+		w = writtenTo{w, &d.written}
 		for rest := answer; rest != ""; {
 			size := min(len(rest), 4<<10)
 			if _, err := io.WriteString(w, rest[:size]); err != nil {
@@ -481,7 +516,7 @@ func TestWhatUnreadInspectionsCost(t *testing.T) {
 	d.answers(changedAnswers(12 << 20)["/v1.56/networks/jane_default"])
 	server := gate(t, d, "sites")
 
-	if held := heldUnread(t, server, "/v1.56/networks/jane_default", 64<<20); held > 64<<20 {
+	if held := heldUnread(t, d, server, "/v1.56/networks/jane_default", 64<<20); held > 64<<20 {
 		t.Errorf("%d MiB held of 60 answers of 12 MiB, want at most 64", held>>20)
 	}
 }
