@@ -3,11 +3,15 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -146,6 +150,189 @@ func TestThe10CommandLineStays(t *testing.T) {
 			}
 		default:
 			t.Errorf("cli.txt: %q", row)
+		}
+	}
+}
+
+// The schemas' keywords: those that only annotate, and those the walk compares.
+var (
+	annotations = []string{"description", "title", "examples", "x-list", "x-closed-because"}
+	compared    = []string{"$schema", "$id", "type", "properties", "required", "additionalProperties", "const", "enum", "pattern", "format",
+		"items", "minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems", "minProperties", "$ref", "$defs", "anyOf", "oneOf",
+		"allOf", "not", "if", "then", "else", "propertyNames", "dependentRequired", "uniqueItems"}
+)
+
+// grows compares a schema with 1.0's, node by node, and says where it no longer takes what 1.0's
+// took. An output's (input false) may gain optional properties, nothing else: what it has keeps its
+// type, its requiredness, its bounds and its closed lists' values. An input's may also take more:
+// more types, more values, wider bounds, a property no longer required. Keywords the walk doesn't
+// know are refused, so a new kind of constraint can't pass unseen.
+func grows(at string, was, now map[string]any, input bool) []string {
+	var problems []string
+	fail := func(format string, args ...any) { problems = append(problems, at+": "+fmt.Sprintf(format, args...)) }
+
+	for _, node := range []map[string]any{was, now} {
+		for k := range node {
+			if !slices.Contains(annotations, k) && !slices.Contains(compared, k) {
+				fail("keyword %s isn't one the walk knows", k)
+			}
+		}
+	}
+
+	same := func(k string) {
+		if !reflect.DeepEqual(was[k], now[k]) {
+			fail("%s changed: %v, 1.0's %v", k, now[k], was[k])
+		}
+	}
+
+	set := func(v any) []string {
+		var out []string
+
+		switch v := v.(type) {
+		case string:
+			out = []string{v}
+		case []any:
+			for _, x := range v {
+				out = append(out, fmt.Sprint(x))
+			}
+		}
+
+		return out
+	}
+
+	contains := func(big, small []string) bool {
+		for _, s := range small {
+			if !slices.Contains(big, s) {
+				return false
+			}
+		}
+
+		return true
+	}
+
+	// Kept exactly, outputs and inputs alike
+	for _, k := range []string{"$schema", "$id", "const", "pattern", "format", "$ref", "propertyNames", "dependentRequired", "uniqueItems", "not", "if"} {
+		same(k)
+	}
+
+	if input {
+		// A type or a list where 1.0 had none takes less
+		if now["type"] != nil && (was["type"] == nil || !contains(set(now["type"]), set(was["type"]))) {
+			fail("type %v doesn't take what 1.0's (%v) took", now["type"], was["type"])
+		}
+
+		if now["enum"] != nil && (was["enum"] == nil || !contains(set(now["enum"]), set(was["enum"]))) {
+			fail("enum %v doesn't take what 1.0's (%v) took", now["enum"], was["enum"])
+		}
+
+		if !contains(set(was["required"]), set(now["required"])) {
+			fail("required %v beyond 1.0's %v", now["required"], was["required"])
+		}
+
+		for _, k := range []string{"minimum", "minLength", "minItems", "minProperties"} {
+			if a, b := was[k], now[k]; b != nil && (a == nil || b.(float64) > a.(float64)) {
+				fail("%s %v above 1.0's %v", k, b, a)
+			}
+		}
+
+		for _, k := range []string{"maximum", "maxLength", "maxItems"} {
+			if a, b := was[k], now[k]; b != nil && (a == nil || b.(float64) < a.(float64)) {
+				fail("%s %v below 1.0's %v", k, b, a)
+			}
+		}
+	} else {
+		for _, k := range []string{"type", "enum", "minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems", "minProperties"} {
+			same(k)
+		}
+
+		if a, b := set(was["required"]), set(now["required"]); !contains(a, b) || !contains(b, a) {
+			fail("required %v, 1.0's %v", b, a)
+		}
+	}
+
+	// A closed object stays closed for an output; an open one stays open
+	switch a, b := was["additionalProperties"], now["additionalProperties"]; {
+	case a != false && b == false:
+		fail("closed, and 1.0's was open")
+	case !input && a == false && b != false:
+		fail("open, and 1.0's output was closed")
+	}
+
+	// Into each sub-schema 1.0 had
+	sub := func(k string, a, b any) {
+		am, aok := a.(map[string]any)
+		if !aok {
+			return
+		}
+
+		bm, bok := b.(map[string]any)
+		if !bok {
+			fail("%s gone", k)
+
+			return
+		}
+
+		problems = append(problems, grows(at+"/"+k, am, bm, input)...)
+	}
+
+	for _, k := range []string{"properties", "$defs"} {
+		a, _ := was[k].(map[string]any)
+		b, _ := now[k].(map[string]any)
+
+		for name, schema := range a {
+			sub(k+"/"+name, schema, b[name])
+		}
+	}
+
+	for _, k := range []string{"items", "additionalProperties", "then", "else"} {
+		sub(k, was[k], now[k])
+	}
+
+	for _, k := range []string{"anyOf", "oneOf", "allOf"} {
+		a, _ := was[k].([]any)
+		b, _ := now[k].([]any)
+
+		if len(a) != len(b) {
+			fail("%s has %d schemas, 1.0's %d", k, len(b), len(a))
+
+			continue
+		}
+
+		for i := range a {
+			sub(fmt.Sprintf("%s/%d", k, i), a[i], b[i])
+		}
+	}
+
+	return problems
+}
+
+// Every schema 1.0 published takes, in its current form, what 1.0's took.
+func TestThe10SchemasOnlyGrow(t *testing.T) {
+	frozen, err := filepath.Glob(contract + "schemas/*.json")
+	if err != nil || len(frozen) != 9 {
+		t.Fatalf("1.0 published 9 schemas: %v %v", frozen, err)
+	}
+
+	read := func(path string) map[string]any {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var schema map[string]any
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+
+		return schema
+	}
+
+	for _, path := range frozen {
+		name := filepath.Base(path)
+		input := name == "yorvogate-config.v1.schema.json" || name == "yorvogate-scope.v1.schema.json"
+
+		for _, problem := range grows("", read(path), read("../../schemas/"+name), input) {
+			t.Errorf("%s %s", name, problem)
 		}
 	}
 }
