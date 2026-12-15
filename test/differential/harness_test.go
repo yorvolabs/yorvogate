@@ -26,22 +26,9 @@ import (
 
 const token = "a-long-random-token-0123456789abcdef"
 
-// The scope the suite's requests are sent as, and its neighbour, whose objects are in the world.
-const janeScope = `{
-	"version": 1,
-	"token_sha256": "%s",
-	"owner": {"label": "com.docker.compose.project", "value": "jane"},
-	"prefixes": ["jane-", "jane_"],
-	"images": ["quire-sites/jane/"]
-}`
-
-const blogScope = `{
-	"version": 1,
-	"token_sha256": "` + "0000000000000000000000000000000000000000000000000000000000000000" + `",
-	"owner": {"label": "com.docker.compose.project", "value": "blog"},
-	"prefixes": ["blog-", "blog_"],
-	"images": ["quire-sites/blog/"]
-}`
+// The suite's configuration and scopes are 1.0's (what it decides there, every 1.x decides): jane,
+// the scope its requests are sent as, and blog, its neighbour, whose objects are in the world.
+const inputs = "../contract/1.0/inputs/differential/"
 
 // suite is a scoped gate in front of the recording daemon.
 type suite struct {
@@ -74,13 +61,20 @@ func startGate(t testing.TB, upstream string) (string, *scope.Registry) {
 	}
 
 	sum := sha256.Sum256([]byte(token))
-	write := func(name, content string) {
-		if err := os.WriteFile(filepath.Join(scopes, name+".json"), []byte(content), 0o600); err != nil {
+	read := func(name string) string {
+		content, err := os.ReadFile(inputs + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return strings.NewReplacer("{token_sha256}", hex.EncodeToString(sum[:]), "{upstream}", upstream, "{scopes}", scopes, "{spool}", t.TempDir()).Replace(string(content))
+	}
+
+	for _, name := range []string{"jane", "blog"} {
+		if err := os.WriteFile(filepath.Join(scopes, name+".json"), []byte(read(name+".json")), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write("jane", fmt.Sprintf(janeScope, hex.EncodeToString(sum[:])))
-	write("blog", blogScope)
 
 	// A Docker with neither AppArmor nor SELinux (Docker Desktop's VM) is accepted only when said:
 	// a test's setting, never a host's (as the conformance suite's without_lsm)
@@ -89,20 +83,7 @@ func startGate(t testing.TB, upstream string) (string, *scope.Registry) {
 		daemon = "daemon: {without_lsm: true}\n"
 	}
 
-	c, err := config.Parse([]byte(daemon + `
-version: 1
-upstream: unix://` + upstream + `
-spool: {dir: ` + t.TempDir() + `}
-listeners:
-  - name: sites
-    address: tcp://127.0.0.1:2376
-    mode: scoped
-    scopes: ` + scopes + `
-    containers:
-      drop_all_capabilities: true
-      no_new_privileges: true
-      protected_images: [quire-sites/]
-`))
+	c, err := config.Parse([]byte(daemon + read("yorvogate.yaml")))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,7 @@
+{
+	"version": 1,
+	"token_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+	"owner": {"label": "com.docker.compose.project", "value": "blog"},
+	"prefixes": ["blog-", "blog_"],
+	"images": ["quire-sites/blog/"]
+}

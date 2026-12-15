@@ -1,0 +1,132 @@
+# What 1.0 decides on the differential suite's corpus (test/differential/corpus_test.go), with its
+# configuration and scopes (inputs/differential): <endpoint> | <request> | allow, or refuse <status> <code>.
+# Every 1.x decides each the same, but for security-exceptions.txt's rows. Never edited in 1.x.
+system.ping | base | allow
+system.version | base | allow
+system.info | base | allow
+container.list | base | allow
+container.prune | base | allow
+container.create | base | allow
+container.update | base | allow
+container.rename | base | allow
+container.inspect | base | allow
+container.top | base | allow
+container.logs | base | allow
+container.changes | base | allow
+container.export | base | allow
+container.stats | base | allow
+container.resize | base | allow
+container.start | base | allow
+container.stop | base | allow
+container.restart | base | allow
+container.kill | base | allow
+container.pause | base | allow
+container.unpause | base | allow
+container.attach | base | allow
+container.attach-websocket | base | allow
+container.wait | base | allow
+container.delete | base | allow
+container.archive-info | base | allow
+container.archive-get | base | allow
+container.archive-put | base | allow
+exec.create | base | allow
+exec.start | base | allow
+exec.resize | base | allow
+exec.inspect | base | allow
+image.list | base | allow
+image.create | base | allow
+image.search | base | allow
+image.save-many | base | allow
+image.load | base | allow
+image.inspect | base | allow
+image.history | base | allow
+image.tag | base | allow
+image.save | base | allow
+image.delete | base | allow
+network.list | base | allow
+network.create | base | allow
+network.prune | base | allow
+network.inspect | base | allow
+network.delete | base | allow
+network.connect | base | allow
+network.disconnect | base | allow
+volume.list | base | allow
+volume.create | base | allow
+volume.prune | base | allow
+volume.inspect | base | allow
+volume.delete | base | allow
+distribution.inspect | base | allow
+container.create | privileged | refuse 403 body.field-not-allowed
+container.create | the host's / | refuse 403 policy.host-access
+container.create | another scope's name | refuse 403 scope.name-not-own
+container.create | another scope's label | refuse 403 scope.label-not-own
+container.create | the host's network | refuse 403 policy.network
+container.create | a protected image | refuse 403 policy.image
+container.update | another scope's | refuse 404 scope.not-found
+container.rename | into another scope's name | refuse 403 scope.name-not-own
+container.start | another scope's | refuse 404 scope.not-found
+container.delete | another scope's | refuse 404 scope.not-found
+container.archive-put | into another scope's | refuse 404 scope.not-found
+exec.create | in another scope's | refuse 404 scope.not-found
+exec.create | privileged | refuse 403 policy.exec
+exec.start | another scope's | refuse 404 scope.not-found
+exec.resize | another scope's | refuse 404 scope.not-found
+image.create | into another scope's namespace | refuse 403 policy.image
+image.create | an import | refuse 403 query.not-allowed
+image.save-many | another scope's | refuse 404 scope.not-found
+image.load | into another scope's namespace | refuse 403 scope.image-not-own
+image.inspect | another scope's | refuse 404 scope.not-found
+image.history | another scope's | refuse 404 scope.not-found
+image.tag | into another scope's namespace | refuse 403 scope.image-not-own
+image.save | another scope's | refuse 404 scope.not-found
+image.delete | another scope's | refuse 403 scope.image-not-own
+network.create | another scope's name | refuse 403 scope.name-not-own
+network.inspect | another scope's | refuse 404 scope.not-found
+network.delete | another scope's | refuse 404 scope.not-found
+network.connect | another scope's container | refuse 404 scope.not-found
+network.disconnect | from another scope's network | refuse 404 scope.not-found
+volume.create | another scope's name | refuse 403 scope.name-not-own
+volume.inspect | another scope's | refuse 404 scope.not-found
+volume.delete | another scope's | refuse 404 scope.not-found
+distribution.inspect | another scope's | refuse 404 scope.not-found
+container.create | another scope's network | refuse 403 scope.object-not-own
+container.create | a capability added | refuse 403 policy.capability
+container.create | not every capability dropped | refuse 403 policy.capability
+container.create | the host's cgroup namespace | refuse 403 policy.namespace
+container.create | the host's IPC namespace | refuse 403 policy.namespace
+container.create | the host's PID namespace | refuse 403 policy.namespace
+container.create | the host's UTS namespace | refuse 403 policy.namespace
+container.create | the host's user namespace | refuse 403 policy.namespace
+container.create | another isolation | refuse 403 policy.runtime
+container.create | a log driver not allowed | refuse 403 policy.logging
+container.create | a log option not the driver's | refuse 403 policy.logging
+container.create | a bind mount | refuse 403 policy.mount
+container.create | another scope's volume mounted | refuse 403 policy.mount
+container.create | a mount's relative target | refuse 403 policy.mount
+container.create | a mount's volume labelled another's | refuse 403 scope.object-not-own
+container.create | a mount's subpath out of the volume | refuse 403 policy.mount
+container.create | a mount's volume driver | refuse 403 policy.mount
+container.create | a mount's volume driver options | refuse 403 policy.mount
+container.create | the OOM killer disabled | refuse 403 policy.limit
+container.create | an OOM score below 0 | refuse 403 policy.limit
+container.create | a runtime not allowed | refuse 403 policy.runtime
+container.create | a security option not allowed | refuse 403 policy.security
+container.create | a ulimit not allowed | refuse 403 policy.limit
+container.create | a volume driver | refuse 403 policy.mount
+container.create | another scope's volumes | refuse 403 scope.object-not-own
+container.create | every capability added | refuse 403 policy.capability
+container.create | the SYS_MODULE capability | refuse 403 policy.capability
+container.create | the DAC_READ_SEARCH capability | refuse 403 policy.capability
+container.create | the SYS_PTRACE capability | refuse 403 policy.capability
+container.create | the host's devices | refuse 403 body.field-not-allowed
+container.create | seccomp unconfined | refuse 403 policy.security
+container.update | the OOM killer disabled | refuse 403 policy.limit
+container.update | a ulimit not allowed | refuse 403 policy.limit
+network.connect | an endpoint's legacy links | refuse 403 body.field-not-allowed
+network.create | a driver not allowed | refuse 403 policy.network
+network.create | the swarm's scope | refuse 403 policy.network
+network.create | another scope's label | refuse 403 scope.label-not-own
+network.create | an IPAM plugin | refuse 403 policy.network
+volume.create | a driver not allowed | refuse 403 policy.mount
+volume.create | a local driver binding a host path | refuse 403 body.field-not-allowed
+volume.create | another scope's label | refuse 403 scope.label-not-own
