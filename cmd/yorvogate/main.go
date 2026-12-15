@@ -488,12 +488,19 @@ func report(c *config.Config, registry *scope.Registry, reported map[string]stri
 		stateExpected = scope.OnlyOlderState(err)
 	}
 
+	// Fields of a later release, kept as they are: said once
+	if kept := registry.StateKept(); len(kept) > 0 {
+		now["state-kept"] = strings.Join(kept, ", ")
+	}
+
 	for key, why := range now {
 		if reported[key] == why || strings.HasPrefix(key, "egress/") {
 			continue
 		}
 
-		if key == "state" && stateExpected {
+		if key == "state-kept" {
+			log.Info("state file", "kept", why)
+		} else if key == "state" && stateExpected {
 			log.Warn("state file", "reason", why)
 		} else if key == "state" {
 			log.Error("state file", "reason", why)

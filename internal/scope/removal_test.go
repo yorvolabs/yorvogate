@@ -157,12 +157,13 @@ func TestOnlyAnEarlierReleasesStateFileIsExpected(t *testing.T) {
 		mode    os.FileMode
 		older   bool
 	}{
-		"version 1":        {`{"version": 1, "scopes": {}}`, 0o600, true},
-		"version 3":        {`{"version": 3, "scopes": {}}`, 0o600, false},
-		"no version":       {`{"scopes": {}}`, 0o600, false},
-		"version -1":       {`{"version": -1, "scopes": {}}`, 0o600, false},
-		"not JSON":         {`{"version": 1,`, 0o600, false},
-		"an unknown field": {`{"version": 1, "scopes": {}, "extra": 1}`, 0o600, false},
+		"version 1":  {`{"version": 1, "scopes": {}}`, 0o600, true},
+		"version 3":  {`{"version": 3, "scopes": {}}`, 0o600, false},
+		"no version": {`{"scopes": {}}`, 0o600, false},
+		"version -1": {`{"version": -1, "scopes": {}}`, 0o600, false},
+		"not JSON":   {`{"version": 1,`, 0o600, false},
+		"version 1, with a field this build doesn't know": {`{"version": 1, "scopes": {}, "extra": 1}`, 0o600, true},
+		"version 3, with a field this build doesn't know": {`{"version": 3, "scopes": {}, "extra": 1}`, 0o600, false},
 		"others can write": {`{"version": 1, "scopes": {}}`, 0o622, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -175,7 +176,7 @@ func TestOnlyAnEarlierReleasesStateFileIsExpected(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			_, _, err := readState(state)
+			_, _, _, err := readState(state)
 			if err == nil || OnlyOlderState(err) != c.older {
 				t.Errorf("OnlyOlderState(%v) = %v, want %v", err, OnlyOlderState(err), c.older)
 			}

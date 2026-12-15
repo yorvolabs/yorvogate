@@ -940,7 +940,7 @@ func TestAStateRecordsClaimsAreASet(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	held, _, err := readState(state)
+	held, _, _, err := readState(state)
 	if err != nil {
 		t.Fatal(err)
 	}
