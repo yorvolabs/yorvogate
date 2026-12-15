@@ -44,7 +44,7 @@ volumes:
 
 `/run/yorvogate` is a folder YorvoGate's user (65532) can write, on the host: `sudo install -d -o 65532 -g 65532 -m 0755 /run/yorvogate`.
 
-Or a binary from the [releases](https://github.com/yorvolabs/yorvogate/releases) (Linux, x86_64 and arm64), with `SHA256SUMS` and its signature. Each release also carries the JSON Schemas of its [configuration and scope file formats](docs/configuration.md#formats-and-versions) and the [AppArmor profile](docs/configuration.md#builders) for rootless BuildKit builders, covered by the same checksums.
+Or a binary from the [releases](https://github.com/yorvolabs/yorvogate/releases) (Linux, x86_64 and arm64), with `SHA256SUMS` and its signature. Each release also carries the JSON Schemas of its [configuration and scope file formats](docs/configuration.md#formats-and-versions) (from 1.0, every 1.x reads 1.0's: [compatibility](docs/compatibility.md)) and the [AppArmor profile](docs/configuration.md#builders) for rootless BuildKit builders, covered by the same checksums.
 
 **Check what you install.** Each release is signed by this repository's release workflow, for its own tag (Sigstore, keyless). Check the signature names the version you install: a signature of another release (an older one, with its known flaws) doesn't check out.
 

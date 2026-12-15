@@ -4,6 +4,11 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+
+- [docs/compatibility.md](docs/compatibility.md): what every 1.x keeps from 1.0, namely the configuration, scope and state file formats, what YorvoGate gives, its own endpoint, reason codes, the command line, metrics and the Docker API versions; the one exception, for security fixes; and what isn't covered. Tests hold each part to what 1.0 has. SECURITY.md says how long a 1.x minor, and a long-term support minor, gets security fixes.
+- A configuration key deprecated in a 1.x is named by `yorvogate check` and in the log of each load, and works until 2.0. None is deprecated.
+
 ### Changed
 
 - A state file with fields this build doesn't know, which a later release added, is read and kept: YorvoGate keeps the claims it knows, writes the other fields back as they were, and names them once in the log (`state file`, `kept`). Before, such a file held nothing.
