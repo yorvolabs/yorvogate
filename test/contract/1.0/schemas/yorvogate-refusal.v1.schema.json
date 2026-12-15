@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/yorvolabs/yorvogate/schemas/yorvogate-refusal.v1.schema.json",
   "title": "YorvoGate refusal, format 1",
-  "description": "The body of a refusal of a Docker request (docs/configuration.md#what-a-refusal-says): Docker's error format (message, which Docker's clients show), and what a program reads: the reason code and each problem, where it is and what the policy would accept there. Open for additions at every level (ADR-0005, amendment 1): a later release may add optional fields within refusal_version 1, and values to an open list (x-list: open), so ignore fields you don't know and read an unknown value of an open list by the problem's message.",
+  "description": "The body of a refusal of a Docker request (docs/configuration.md#what-a-refusal-says): Docker's error format (message, which Docker's clients show), and what a program reads: the reason code and each problem, where it is and what the policy would accept there. Open for additions at every level: a later release may add optional fields within refusal_version 1, and values to an open list (x-list: open), so ignore fields you don't know and read an unknown value of an open list by the problem's message.",
   "type": "object",
   "additionalProperties": true,
   "required": ["message", "code", "refusal_version", "problems"],

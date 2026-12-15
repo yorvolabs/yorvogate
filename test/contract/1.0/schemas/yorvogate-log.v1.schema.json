@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/yorvolabs/yorvogate/schemas/yorvogate-log.v1.schema.json",
   "title": "YorvoGate log line, format 1",
-  "description": "One JSON line on standard error (docs/configuration.md#logs). Open for additions at every level (ADR-0005, amendment 1): a later release may add optional fields within log_version 1, and values to an open list (x-list: open), so ignore fields you don't know and take an unknown value of an open list as is. A removed field, or one whose meaning changes, is a new log_version. code is the contract for refusals; reason is free text for people.",
+  "description": "One JSON line on standard error (docs/configuration.md#logs). Open for additions at every level: a later release may add optional fields within log_version 1, and values to an open list (x-list: open), so ignore fields you don't know and take an unknown value of an open list as is. A removed field, or one whose meaning changes, is a new log_version. code is the contract for refusals; reason is free text for people.",
   "type": "object",
   "additionalProperties": true,
   "required": ["time", "level", "msg"],

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/yorvolabs/yorvogate/schemas/yorvogate-version.v1.schema.json",
   "title": "YorvoGate version, format 1",
-  "description": "What `yorvogate version --json` prints: the build's version and the Docker API versions it serves (docs/configuration.md#formats-and-versions). Open for additions at every level (ADR-0005, amendment 1).",
+  "description": "What `yorvogate version --json` prints: the build's version and the Docker API versions it serves (docs/configuration.md#formats-and-versions). Open for additions at every level.",
   "type": "object",
   "additionalProperties": true,
   "required": ["version", "api"],
