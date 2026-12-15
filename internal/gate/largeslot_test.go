@@ -356,10 +356,10 @@ func TestAPanicFreesTheSlot(t *testing.T) {
 	}
 }
 
-// A list that waits too long is refused, saying why, or cut when its answer has started; another
-// scope's isn't delayed, even when it's given that scope's large entries, and nor is the scope's own list of small ones.
+// A list that waits too long is refused, saying why, or cut when its answer has started; the scope's
+// own list of small entries isn't delayed.
 func TestAnUnreadListDelaysItsScopeAlone(t *testing.T) {
-	waitsFor(t, 3*time.Second)
+	waitsFor(t, 300*time.Millisecond)
 
 	d := startDocker(t)
 	server, g, _ := tokenGate(t, d)
@@ -382,18 +382,6 @@ func TestAnUnreadListDelaysItsScopeAlone(t *testing.T) {
 		t.Errorf("jane's second list: %d %s, Retry-After %q", res.StatusCode, answer, res.Header.Get("Retry-After"))
 	}
 
-	// Large enough to need a slot, and no more: the race detector makes reading them slow
-	d.listsOf(janes(2*largeEntry), 5, "]")
-
-	started := time.Now()
-	if status, answer := send(t, server, "GET", "/v1.56/containers/json", "", asBlog); status != http.StatusOK || strings.TrimSpace(answer) != "[]" {
-		t.Errorf("blog's list of jane's entries: %d %.200s", status, answer)
-	}
-
-	if took := time.Since(started); took > largeWait-time.Second {
-		t.Errorf("blog's list took %v", took)
-	}
-
 	// Small entries need no slot
 	d.longList(100, 1000, "]")
 
@@ -407,6 +395,35 @@ func TestAnUnreadListDelaysItsScopeAlone(t *testing.T) {
 	cut := mustOpen(t, server, "/v1.56/networks", asJane)
 	if _, err := io.ReadAll(cut.Body); err == nil {
 		t.Error("a list that started and couldn't go on ends as if whole")
+	}
+
+	_ = unread.Body.Close()
+}
+
+// Another scope's list isn't delayed by a scope's unread one, even when it's given that scope's large
+// entries. Its wait is long, so a list that waited for the other's slot shows in the time it took.
+func TestAnUnreadListDoesntDelayAnotherScope(t *testing.T) {
+	waitsFor(t, 10*time.Second)
+
+	d := startDocker(t)
+	server, g, _ := tokenGate(t, d)
+	d.listsOf(janes(12<<20), 5, "]")
+	unread := mustOpen(t, server, "/v1.56/containers/json", asJane)
+
+	if !slotTaken(g, "jane", true) {
+		t.Fatal("an unread list of large entries doesn't hold the slot")
+	}
+
+	// Large enough to need a slot, and no more: the race detector makes reading them slow
+	d.listsOf(janes(2*largeEntry), 5, "]")
+
+	started := time.Now()
+	if status, answer := send(t, server, "GET", "/v1.56/containers/json", "", asBlog); status != http.StatusOK || strings.TrimSpace(answer) != "[]" {
+		t.Errorf("blog's list of jane's entries: %d %.200s", status, answer)
+	}
+
+	if took := time.Since(started); took > largeWait/2 {
+		t.Errorf("blog's list took %v", took)
 	}
 
 	_ = unread.Body.Close()
