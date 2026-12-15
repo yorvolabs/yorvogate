@@ -77,7 +77,9 @@ type Config struct {
 	Limits Limits `yaml:"limits"`
 
 	lowest, highest route.Version
-	grace           time.Duration
+	// What it uses that is deprecated (Deprecations)
+	deprecations []string
+	grace        time.Duration
 }
 
 // DefaultShutdownGrace is how long a stop waits by default: under the 10 seconds Docker (and Compose)
@@ -338,6 +340,8 @@ func Parse(content []byte) (*Config, error) {
 		return nil, err
 	}
 
+	c.deprecations = deprecationsIn(content)
+
 	return &c, nil
 }
 
@@ -351,10 +355,65 @@ func (c *Config) UpstreamSocket() string {
 	return strings.TrimPrefix(c.Upstream, "unix://")
 }
 
-// Deprecations are what the configuration still uses that a later version refuses.
-// None today: a configuration without a version, deprecated in 0.3, is refused from 0.4.
+// deprecated are the configuration's keys that still work but that 2.0 removes, by their path
+// ("api.min", "listeners[].containers.egress"), each with what to use instead. None in 1.0. A key
+// deprecated in a 1.x keeps working, with the same meaning, until 2.0.
+var deprecated = map[string]string{}
+
+// Deprecations are what the configuration uses that is deprecated: one line each, for check and the
+// log of each load.
 func (c *Config) Deprecations() []string {
-	return nil
+	return c.deprecations
+}
+
+// deprecationsIn is what content's keys use that is deprecated, in the order of their paths.
+func deprecationsIn(content []byte) []string {
+	if len(deprecated) == 0 {
+		return nil
+	}
+
+	var root yaml.Node
+	if yaml.Unmarshal(content, &root) != nil {
+		return nil
+	}
+
+	used := map[string]bool{}
+
+	var walk func(n *yaml.Node, path string)
+	walk = func(n *yaml.Node, path string) {
+		switch n.Kind {
+		case yaml.DocumentNode:
+			for _, c := range n.Content {
+				walk(c, path)
+			}
+		case yaml.SequenceNode:
+			for _, c := range n.Content {
+				walk(c, path+"[]")
+			}
+		case yaml.MappingNode:
+			for i := 0; i+1 < len(n.Content); i += 2 {
+				key := n.Content[i].Value
+				if path != "" {
+					key = path + "." + key
+				}
+
+				used[key] = true
+				walk(n.Content[i+1], key)
+			}
+		}
+	}
+	walk(&root, "")
+
+	var lines []string
+	for path, instead := range deprecated {
+		if used[path] {
+			lines = append(lines, fmt.Sprintf("%s is deprecated, and works until 2.0: %s", path, instead))
+		}
+	}
+
+	slices.Sort(lines)
+
+	return lines
 }
 
 func (c *Config) check() error {
