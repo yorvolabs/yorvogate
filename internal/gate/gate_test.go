@@ -106,6 +106,8 @@ type docker struct {
 	answerWriter func(io.Writer)
 	// The same for a client's image list
 	imagesWriter func(io.Writer)
+	// How many bytes those writers have written: once it stops growing, every answer is at rest
+	written atomic.Int64
 	// Whether it's down (restarting): no answer at all
 	down bool
 	// The oldest API version it serves ("1.40" unless a test changes it), and a version answer
@@ -929,7 +931,7 @@ listeners:
 	for _, l := range c.Listeners {
 		if l.Name == listener {
 			server := httptest.NewServer(New(c, l, NewUpstream(c, log), registry, defaults, NewSpool(c), log))
-			t.Cleanup(server.Close)
+			closeWithin(t, server)
 
 			return server, defaults
 		}
@@ -956,9 +958,36 @@ var fixtureBodyLimit = 4096
 
 var asJane = map[string]string{"X-YorvoGate-Scope": "jane", "X-YorvoGate-Token": token}
 
+// closeWithin closes a gate's test server when the test ends, waiting 10 s at most for its handlers: one
+// that never ends fails the test, rather than hanging the run.
+func closeWithin(t testing.TB, server *httptest.Server) {
+	t.Helper()
+
+	t.Cleanup(func() {
+		closed := make(chan struct{})
+
+		go func() {
+			server.Close()
+			close(closed)
+		}()
+
+		select {
+		case <-closed:
+		case <-time.After(10 * time.Second):
+			t.Error("a request was still being handled 10 s after the test")
+		}
+	})
+}
+
+// send asks the server, and gives the answer's status and body. Within a minute: no test's request
+// takes that long, and one that does fails rather than hanging the run.
 func send(t testing.TB, server *httptest.Server, method, path, body string, header map[string]string) (int, string) {
 	t.Helper()
-	req, _ := http.NewRequest(method, server.URL+path, strings.NewReader(body))
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	req, _ := http.NewRequestWithContext(ctx, method, server.URL+path, strings.NewReader(body))
 	for k, v := range header {
 		req.Header.Set(k, v)
 	}
@@ -968,6 +997,12 @@ func send(t testing.TB, server *httptest.Server, method, path, body string, head
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
+
+	// An upgrade's body is the connection: no test that asks with send wants one, and reading it waits
+	// for as long as the other end keeps it open
+	if res.StatusCode == http.StatusSwitchingProtocols {
+		return res.StatusCode, ""
+	}
 
 	answer, _ := io.ReadAll(res.Body)
 

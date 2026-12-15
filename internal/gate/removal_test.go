@@ -248,6 +248,13 @@ func agentScope(name, key string, expires time.Time, onExpiry string, more strin
 // removal's Docker, with a state file: its gate, its scopes folder and its log.
 func removalGate(t *testing.T, d *removalDocker, allowed bool, scopes map[string]string) (*Gate, string, *logChecker) {
 	t.Helper()
+
+	// Passes 50 ms apart at first, not a second. Before the gate: its removals end before this is undone
+	retry := removalRetry
+	removalRetry = 50 * time.Millisecond
+
+	t.Cleanup(func() { removalRetry = retry })
+
 	dir, stateDir := t.TempDir(), t.TempDir()
 
 	for name, content := range scopes {
@@ -273,7 +280,7 @@ func removalGate(t *testing.T, d *removalDocker, allowed bool, scopes map[string
 	g := New(c, c.Listeners[0], upstream, registry, readDefaults(c), NewSpool(c), log)
 	trusted := New(c, c.Listeners[1], upstream, registry, readDefaults(c), NewSpool(c), log)
 	server := httptest.NewServer(trusted)
-	t.Cleanup(server.Close)
+	closeWithin(t, server)
 	servers[g] = server
 
 	live := NewLive(c, "")
@@ -576,7 +583,8 @@ func TestARemovalStopsWhenTurnedOff(t *testing.T) {
 	}
 
 	d.gone("ag18-web")
-	time.Sleep(2500 * time.Millisecond)
+	// Long enough for the passes after the first, had it gone on
+	time.Sleep(10 * removalRetry)
 
 	if got := d.left("network"); !slices.Equal(got, []string{"ag17-net"}) {
 		t.Errorf("removed after it stopped: %v", got)

@@ -94,7 +94,7 @@ func askingGate(t testing.TB, d *docker, c *config.Config, listener string, a *A
 			g.UseApprovals(a)
 
 			server := httptest.NewServer(g)
-			t.Cleanup(server.Close)
+			closeWithin(t, server)
 
 			return server, lines
 		}

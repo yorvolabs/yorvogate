@@ -66,7 +66,15 @@ func boundGateWith(t *testing.T, d *docker, group, more string) (*Sockets, strin
 		t.Fatal(err)
 	}
 
-	t.Cleanup(func() { s.Shutdown(context.Background()) })
+	// With no request left, the shutdown doesn't wait: one that does is a failure, not a hang
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		if s.Shutdown(ctx); ctx.Err() != nil {
+			t.Error("the shutdown waited 10 s for requests, with none left")
+		}
+	})
 
 	if err := rescan(s); err != nil {
 		t.Fatal(err)

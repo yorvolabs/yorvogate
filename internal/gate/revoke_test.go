@@ -60,7 +60,7 @@ func tokenGateLogged(t *testing.T, d *docker) (*httptest.Server, *Gate, string, 
 	log, lines := checkedLog(t)
 	g := New(c, c.Listeners[0], NewUpstream(c, log), registry, readDefaults(c), NewSpool(c), log)
 	server := httptest.NewServer(g)
-	t.Cleanup(server.Close)
+	closeWithin(t, server)
 
 	return server, g, scopes, lines
 }

@@ -43,7 +43,7 @@ func TestAuthFailuresAreAnsweredAlikeAndLoggedApart(t *testing.T) {
 
 	log, lines := checkedLog(t)
 	server := httptest.NewServer(New(c, c.Listeners[0], NewUpstream(c, log), registry, readDefaults(c), NewSpool(c), log))
-	t.Cleanup(server.Close)
+	closeWithin(t, server)
 
 	var first string
 
