@@ -64,7 +64,7 @@ listeners:
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	server := httptest.NewServer(New(c, c.Listeners[0], NewUpstream(c, log), registry, readDefaults(c), NewSpool(c), log))
-	t.Cleanup(server.Close)
+	closeWithin(t, server)
 
 	return server, dir
 }

@@ -280,7 +280,7 @@ func removalGate(t *testing.T, d *removalDocker, allowed bool, scopes map[string
 	g := New(c, c.Listeners[0], upstream, registry, readDefaults(c), NewSpool(c), log)
 	trusted := New(c, c.Listeners[1], upstream, registry, readDefaults(c), NewSpool(c), log)
 	server := httptest.NewServer(trusted)
-	t.Cleanup(server.Close)
+	closeWithin(t, server)
 	servers[g] = server
 
 	live := NewLive(c, "")
