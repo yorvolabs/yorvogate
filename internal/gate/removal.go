@@ -18,6 +18,10 @@ const (
 	removalBackoff = 60 * time.Second
 )
 
+// removalRetry is the first wait between a removal's passes; each next is twice the last, up to
+// removalBackoff. A variable, for the tests.
+var removalRetry = time.Second
+
 // removalKinds are what a removal removes, in this order: containers first, so the networks and
 // volumes they held are free.
 var removalKinds = []string{"container", "network", "volume"}
@@ -181,7 +185,7 @@ func (g *Gate) remove(name string, x *removal) {
 		}
 	}
 
-	wait := time.Second
+	wait := removalRetry
 
 	for {
 		err := g.registry.StartRemoval(name)
