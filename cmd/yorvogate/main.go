@@ -42,12 +42,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	command := args[0]
-	flags := flag.NewFlagSet("yorvogate "+command, flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	path := flags.String("config", "/etc/yorvogate/yorvogate.yaml", "the configuration file")
-	docker := flags.Bool("docker", false, "check: also read Docker's defaults, through the configuration's upstream")
-	asJSON := flags.Bool("json", false, "version: as JSON, with the Docker API versions this build serves; approvals: as the admin listener answers")
-	by := flags.String("by", "", "approvals: who approves or denies, as a note beside the user the admin socket names")
+	flags, path, docker, asJSON, by := flagSet(command, stderr)
 
 	if err := flags.Parse(args[1:]); err != nil {
 		return 2
@@ -95,6 +90,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stderr, "yorvogate: unknown command %q (serve, check, version, approvals)\n", command)
 
 	return 2
+}
+
+// flagSet is every command's flags: one set, each flag taken as -name or --name.
+func flagSet(command string, stderr io.Writer) (flags *flag.FlagSet, path *string, docker, asJSON *bool, by *string) {
+	flags = flag.NewFlagSet("yorvogate "+command, flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	path = flags.String("config", "/etc/yorvogate/yorvogate.yaml", "the configuration file")
+	docker = flags.Bool("docker", false, "check: also read Docker's defaults, through the configuration's upstream")
+	asJSON = flags.Bool("json", false, "version: as JSON, with the Docker API versions this build serves; approvals: as the admin listener answers")
+	by = flags.String("by", "", "approvals: who approves or denies, as a note beside the user the admin socket names")
+
+	return flags, path, docker, asJSON, by
 }
 
 // listenerWarnings names a listener's choices that are valid but dangerous, so `check` can point
