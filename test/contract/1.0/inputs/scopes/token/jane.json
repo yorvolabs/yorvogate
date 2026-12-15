@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "token_sha256": "717ad26cb314f3ff36b10bd8fe37aa30e24625319dd9dd81a19155049d9deb48",
+  "tokens": [{"sha256": "135ad59535cc22ebbf0f2b27417f9f9ccba82eaa24396a21acb30185a885a726", "expires": "2099-01-01T00:00:00Z"}],
+  "owner": {"label": "com.docker.compose.project", "value": "jane"},
+  "prefixes": ["jane-", "jane_"],
+  "images": ["quire-sites/jane/"],
+  "networks": {"edge": {"aliases": ["jane.example.com", "jane-php"], "addresses": ["10.88.0.10", "fd00::10"]}},
+  "builders": ["bk-jane"],
+  "subnets": ["10.88.1.0/24"],
+  "egress": "none",
+  "expires": "2099-01-01T00:00:00Z",
+  "on_expiry": "remove"
+}

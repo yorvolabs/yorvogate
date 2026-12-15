@@ -14,6 +14,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/yorvolabs/yorvogate/internal/config"
+	"github.com/yorvolabs/yorvogate/internal/scope"
 )
 
 // What 1.0 promised every 1.x keeps (test/contract/1.0, never edited in 1.x).
@@ -334,5 +337,71 @@ func TestThe10SchemasOnlyGrow(t *testing.T) {
 		for _, problem := range grows("", read(path), read("../../schemas/"+name), input) {
 			t.Errorf("%s %s", name, problem)
 		}
+	}
+}
+
+// The files 1.0 reads are read by this build: its configurations parse with nothing deprecated, its
+// scope files of every listener kind and every optional field load, one that isn't valid is held by
+// the state file, and the state file is read whole.
+func TestThe10InputsAreRead(t *testing.T) {
+	for _, name := range []string{"quire.yaml", "example.yaml"} {
+		content, err := os.ReadFile(contract + "inputs/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		c, err := config.Parse(content)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+
+			continue
+		}
+
+		if d := c.Deprecations(); len(d) > 0 {
+			t.Errorf("%s: deprecated in 1.x: %q", name, d)
+		}
+	}
+
+	// The state file is the gate's own, writable by it only: a copy
+	state := filepath.Join(t.TempDir(), "state.json")
+
+	content, err := os.ReadFile(contract + "inputs/state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(state, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	scopes := contract + "inputs/scopes/"
+	registry := scope.NewRegistry([]scope.Folder{
+		{Listener: "token", Dir: scopes + "token", ExpiryRemoval: true},
+		{Listener: "sockets", Dir: scopes + "sockets", Tokenless: true, PeerUIDs: true},
+		{Listener: "mtls", Dir: scopes + "mtls", Tokenless: true, Certificates: true},
+	}, state).ReadOnly()
+
+	if err := registry.Reload(); err != nil {
+		t.Fatal(err)
+	}
+
+	for listener, name := range map[string]string{"token": "jane", "sockets": "bob", "mtls": "carol"} {
+		if s, err := registry.Store(listener).Get(name); err != nil || s == nil {
+			t.Errorf("%s on %s: %v", name, listener, err)
+		}
+	}
+
+	if err := registry.StateProblem(); err != nil || len(registry.StateKept()) > 0 {
+		t.Errorf("the state file: %v, kept %q", err, registry.StateKept())
+	}
+
+	if !slices.Equal(registry.Reserved(), []string{"eve"}) || !registry.Removing("eve") {
+		t.Errorf("eve's claims and removal, held by the state file: reserved %q, removing %v", registry.Reserved(), registry.Removing("eve"))
+	}
+
+	// What eve held is held: no scope may have its names
+	jane, err := registry.Store("token").Get("jane")
+	if err != nil || jane.Names("eve-1") || !jane.Names("jane-1") {
+		t.Errorf("eve's names: %v", err)
 	}
 }

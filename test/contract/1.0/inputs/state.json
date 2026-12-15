@@ -1,0 +1,8 @@
+{
+  "version": 2,
+  "scopes": {
+    "jane": {"owner": {"label": "com.docker.compose.project", "value": "jane"}, "prefixes": ["jane-", "jane_"], "images": ["quire-sites/jane/"], "builders": ["bk-jane"], "aliases": ["edge/jane.example.com"]},
+    "eve": {"owner": {"label": "com.docker.compose.project", "value": "eve"}, "prefixes": ["eve-"], "images": ["quire-sites/eve/"]}
+  },
+  "removing": {"eve": "2026-12-01T00:00:00Z"}
+}
