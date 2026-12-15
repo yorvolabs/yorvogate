@@ -391,14 +391,15 @@ func deprecationsIn(content []byte) []string {
 				walk(c, path+"[]")
 			}
 		case yaml.MappingNode:
-			for i := 0; i+1 < len(n.Content); i += 2 {
-				key := n.Content[i].Value
+			// Its keys and values, in turn
+			for i := 1; i < len(n.Content); i += 2 {
+				key := n.Content[i-1].Value
 				if path != "" {
 					key = path + "." + key
 				}
 
 				used[key] = true
-				walk(n.Content[i+1], key)
+				walk(n.Content[i], key)
 			}
 		}
 	}

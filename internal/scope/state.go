@@ -344,10 +344,6 @@ func writeState(path string, held map[string]claims, removing map[string]time.Ti
 // marshalState is s as JSON, with the members extra kept beside its own. Its own win a clash, which
 // only a field this build doesn't know with the name of one it does could make (it isn't kept).
 func marshalState(s state, extra stateExtra) ([]byte, error) {
-	if len(extra.file) == 0 && len(extra.scopes) == 0 && len(extra.owners) == 0 {
-		return json.MarshalIndent(s, "", "  ")
-	}
-
 	file, err := merged(s, extra.file)
 	if err != nil {
 		return nil, err
