@@ -4,9 +4,13 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [1.0.0-rc.1] - 2026-12-16
+
+A release candidate of 1.0.0, to try 1.0 on real hosts before 1.0.0. It isn't for production. From 1.0, what YorvoGate reads, gives and answers holds for every 1.x release: you can update and roll back within 1.x without changing your files, your scripts or what you match on ([what every 1.x keeps](https://github.com/yorvolabs/yorvogate/blob/v1.0.0-rc.1/docs/compatibility.md)). From 0.5.2, update without changes: it reads 0.5.2's configuration, scope files and state file, and refuses nothing that 0.5.2 allows.
+
 ### Added
 
-- [docs/compatibility.md](docs/compatibility.md): what every 1.x keeps from 1.0, namely the configuration, scope and state file formats, what YorvoGate gives, its own endpoint, reason codes, the command line, metrics and the Docker API versions; the one exception, for security fixes; and what isn't covered. Tests hold each part to what 1.0 has. SECURITY.md says how long a 1.x minor, and a long-term support minor, gets security fixes.
+- [docs/compatibility.md](https://github.com/yorvolabs/yorvogate/blob/v1.0.0-rc.1/docs/compatibility.md): what every 1.x keeps from 1.0, namely the configuration, scope and state file formats, what YorvoGate gives, its own endpoint, reason codes, the command line, metrics and the Docker API versions; the one exception, for security fixes; and what isn't covered. Tests hold each part to what 1.0 has. SECURITY.md says how long a 1.x minor, and a long-term support minor, gets security fixes.
 - A field left out of the configuration means in every 1.x what it means in 1.0. For example, a unix socket with no `socket_group` is mode `0660` and has the group a new file in its folder gets (YorvoGate's own, or the folder's where the folder is set-group-ID), and a test holds that for the admin listener, a trusted listener and a scope's socket.
 - A configuration key deprecated in a 1.x is named by `yorvogate check` and in the log of each load, and works until 2.0. None is deprecated.
 - From 1.x on, the Release workflow refuses a tag whose commit doesn't come after `v1.0.0-rc.1`'s, since 1.0's contract files are held to that tag: every 1.x release follows a 1.0 candidate.
@@ -293,7 +297,8 @@ The first release.
 - **Every decision logged** as JSON; every refusal a Docker-style error that says why.
 - **Releases:** an image for x86_64 and arm64 (static, on distroless, as a user without privileges), with its SBOM and build provenance; reproducible binaries with signed checksums. The image of this release isn't signed: image signatures start with 0.2.0.
 
-[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v1.0.0-rc.1...HEAD
+[1.0.0-rc.1]: https://github.com/yorvolabs/yorvogate/compare/v0.5.2...v1.0.0-rc.1
 [0.5.2]: https://github.com/yorvolabs/yorvogate/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/yorvolabs/yorvogate/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/yorvolabs/yorvogate/compare/v0.4.0...v0.5.0
