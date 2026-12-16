@@ -3,9 +3,11 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -13,7 +15,9 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/yorvolabs/yorvogate/internal/config"
 	"github.com/yorvolabs/yorvogate/internal/scope"
@@ -344,7 +348,7 @@ func TestThe10SchemasOnlyGrow(t *testing.T) {
 // scope files of every listener kind and every optional field load, one that isn't valid is held by
 // the state file, and the state file is read whole.
 func TestThe10InputsAreRead(t *testing.T) {
-	for _, name := range []string{"quire.yaml", "example.yaml"} {
+	for _, name := range []string{"quire.yaml", "example.yaml", "default-group.yaml"} {
 		content, err := os.ReadFile(contract + "inputs/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -403,5 +407,133 @@ func TestThe10InputsAreRead(t *testing.T) {
 	jane, err := registry.Store("token").Get("jane")
 	if err != nil || jane.Names("eve-1") || !jane.Names("jane-1") {
 		t.Errorf("eve's names: %v", err)
+	}
+}
+
+// A unix socket with no socket_group is 0660, its group the one a new file in its folder gets, as 1.0
+// makes it: YorvoGate's own, or the folder's where the folder is set-group-ID. The admin listener's, a
+// trusted listener's and a scope's alike.
+func TestThe10DefaultSocketGroup(t *testing.T) {
+	// A socket's path is at most 107 bytes: a short folder of its own
+	dir, err := os.MkdirTemp("", "yg")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	content, err := os.ReadFile(contract + "inputs/default-group.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	configFile := filepath.Join(dir, "yorvogate.yaml")
+	if err := os.WriteFile(configFile, bytes.ReplaceAll(content, []byte("/run/yorvogate"), []byte(dir)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, sub := range []string{"sites", "scopes"} {
+		if err := os.Mkdir(filepath.Join(dir, sub), 0o770); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The scopes' sockets' folder set-group-ID, with a group that isn't the process's, where the
+	// process may give it one (root, or a member of another group)
+	want := map[string]int{"admin.sock": os.Getegid(), "trusted.sock": os.Getegid(), filepath.Join("sites", "blog.sock"): os.Getegid()}
+
+	other := -1
+	if os.Geteuid() == 0 {
+		other = os.Getegid() + 1
+	} else if groups, err := os.Getgroups(); err == nil {
+		for _, g := range groups {
+			if g != os.Getegid() {
+				other = g
+
+				break
+			}
+		}
+	}
+
+	if other < 0 {
+		t.Log("no group but the process's to give a folder: the set-group-ID folder isn't tried")
+	} else {
+		sites := filepath.Join(dir, "sites")
+		if err := os.Chown(sites, -1, other); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.Chmod(sites, os.ModeSetgid|0o770); err != nil {
+			t.Fatal(err)
+		}
+
+		want[filepath.Join("sites", "blog.sock")] = other
+	}
+
+	blog := `{"version": 1, "owner": {"label": "com.docker.compose.project", "value": "blog"}, "prefixes": ["blog-"]}`
+	if err := os.WriteFile(filepath.Join(dir, "scopes", "blog.json"), []byte(blog), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	docker, err := net.Listen("unix", filepath.Join(dir, "docker.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer docker.Close()
+
+	go func() {
+		_ = http.Serve(docker, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/info") {
+				_, _ = w.Write([]byte(`{"SecurityOptions": ["name=apparmor,profile=default", "name=seccomp,profile=builtin", "name=cgroupns"], "DefaultRuntime": "runc"}`))
+
+				return
+			}
+
+			_, _ = w.Write([]byte("OK"))
+		}))
+	}()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+
+	go func() { done <- serve(ctx, configFile, slog.New(slog.NewTextHandler(io.Discard, nil))) }()
+
+	defer func() {
+		cancel()
+
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("stopped with %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("it didn't stop")
+		}
+	}()
+
+	for name, group := range want {
+		path := filepath.Join(dir, name)
+
+		var info os.FileInfo
+		for range 250 {
+			if info, err = os.Lstat(path); err == nil {
+				break
+			}
+
+			select {
+			case err := <-done:
+				t.Fatalf("serve stopped: %v", err)
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+
+		gid := int(info.Sys().(*syscall.Stat_t).Gid)
+		if info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != 0o660 || gid != group {
+			t.Errorf("%s: %v, group %d (want a socket, 0660, group %d)", name, info.Mode(), gid, group)
+		}
 	}
 }

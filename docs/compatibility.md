@@ -7,6 +7,7 @@ From 1.0, what YorvoGate reads, gives and answers holds for every 1.x release. Y
 1. **The configuration and the scope files.** A configuration (`version: 1`) and a scope file (`"version": 1`) that 1.0 reads, every 1.x reads, with the same meaning. A 1.x may add optional fields. It never removes a field or a value, makes a field required, or changes what one means.
    - A field that will go in 2.0 is deprecated first. It keeps working until 2.0, and `yorvogate check` and the log of each load name it. No field is deprecated in 1.0.
    - Both files stay closed. A field a build doesn't know is refused, naming the field, so a file that uses a field a later 1.x added is refused by an earlier one. That refusal is the point: a file is never half-understood.
+   - A field left out means what 1.0 takes it to mean. For example, a unix socket with no `socket_group` is mode `0660`, its group the one a new file in its folder gets: YorvoGate's own, or the folder's where the folder is set-group-ID.
    - A new format version (a configuration version 2) can come in a 1.x only beside version 1, which every 1.x still reads.
 2. **The state file.** Its format is version 2 for all of 1.x. A later 1.x may add fields to it, and only fields that keep more out of other scopes' reach. Every 1.x reads a state file any 1.x wrote: it keeps the claims it knows, writes the fields it doesn't know back as they were, and names them once in the log ([the state file](configuration.md#the-state-file)). So a rollback and a return lose nothing.
 3. **What YorvoGate gives:**

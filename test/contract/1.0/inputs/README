@@ -1,5 +1,6 @@
 Files 1.0 reads, which every 1.x reads with the same meaning (never edited in 1.x):
 - quire.yaml: Quire Server's configuration (test/conformance/quire/SOURCE's commit); example.yaml: examples/yorvogate.yaml.
+- default-group.yaml: unix sockets with no socket_group, which are 0660, YorvoGate's own group or a set-group-ID folder's.
 - scopes/token: a token listener's scopes, jane with every optional field, eve not valid (its claims held by state.json);
   scopes/sockets: a scope-socket listener's, with peer_uids; scopes/mtls: an mTLS listener's, with certificates.
 - state.json: a state file of version 2 with every field set: eve's claims held, and its removal started.
