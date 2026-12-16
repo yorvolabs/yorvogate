@@ -9,6 +9,7 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 - [docs/compatibility.md](docs/compatibility.md): what every 1.x keeps from 1.0, namely the configuration, scope and state file formats, what YorvoGate gives, its own endpoint, reason codes, the command line, metrics and the Docker API versions; the one exception, for security fixes; and what isn't covered. Tests hold each part to what 1.0 has. SECURITY.md says how long a 1.x minor, and a long-term support minor, gets security fixes.
 - A field left out of the configuration means in every 1.x what it means in 1.0. For example, a unix socket with no `socket_group` is mode `0660` and has the group a new file in its folder gets (YorvoGate's own, or the folder's where the folder is set-group-ID), and a test holds that for the admin listener, a trusted listener and a scope's socket.
 - A configuration key deprecated in a 1.x is named by `yorvogate check` and in the log of each load, and works until 2.0. None is deprecated.
+- From 1.x on, the Release workflow refuses a tag whose commit doesn't come after `v1.0.0-rc.1`'s, since 1.0's contract files are held to that tag: every 1.x release follows a 1.0 candidate.
 
 ### Changed
 
