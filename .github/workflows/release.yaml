@@ -1,8 +1,8 @@
 ---
 name: Release
 
-# A version tag (v1.2.3, or v1.2.3-rc.1) on main, signed by a key in .github/release-signers, makes a
-# release once CI has passed on its commit:
+# A version tag (v1.2.3, or v1.2.3-rc.1) on main, or on its own release/X.Y once that branch exists,
+# signed by a key in .github/release-signers, makes a release once CI has passed on its commit there:
 #   - the image, ghcr.io/yorvolabs/yorvogate:<version>, for x86_64 and arm64, with its SBOM and build
 #     provenance, scanned (no fixable high or critical flaw), and signed with Sigstore (keyless: the
 #     signature says this workflow made it, for this tag), pushed by its digest and tagged only then;
@@ -38,6 +38,7 @@ jobs:
     outputs:
       version: ${{ steps.checked.outputs.version }}
       commit: ${{ steps.checked.outputs.commit }}
+      branch: ${{ steps.checked.outputs.branch }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,7 +46,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Signed by a release signer, on main, in the changelog
+      - name: Signed by a release signer, on main or its release branch, in the changelog
         id: checked
         run: |
           .github/release-check.sh "$GITHUB_REF_NAME"
@@ -55,15 +56,17 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: CI passed on it
-        # A tag alone makes no release: CI's run on the commit, as it was pushed to main, must have
-        # passed, every job of it (whatever a matrix names them). The newest such run counts. It may
-        # not have started or finished when the tag is pushed: waited for, half an hour at most.
+        # A tag alone makes no release: CI's run on the commit, as it was pushed to its branch (main, or
+        # the release/X.Y the check found), must have passed, every job of it (whatever a matrix names
+        # them). The newest such run counts. It may not have started or finished when the tag is
+        # pushed: waited for, half an hour at most.
         env:
           GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.checked.outputs.branch }}
         run: |
           for _ in $(seq 60); do
-            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yaml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&per_page=100" \
-              --jq '.workflow_runs | map(select(.head_sha == env.GITHUB_SHA and .event == "push" and .head_branch == "main")) | sort_by(.created_at) | last | if . == null then "missing - -" else "\(.status) \(.conclusion // "-") \(.html_url)" end')
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yaml/runs?head_sha=$GITHUB_SHA&event=push&branch=$BRANCH&per_page=100" \
+              --jq '.workflow_runs | map(select(.head_sha == env.GITHUB_SHA and .event == "push" and .head_branch == env.BRANCH)) | sort_by(.created_at) | last | if . == null then "missing - -" else "\(.status) \(.conclusion // "-") \(.html_url)" end')
             read -r status conclusion url <<< "$run"
             [ "$status" = completed ] && break
             sleep 30
@@ -249,6 +252,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check.outputs.version }}
           DIGEST: ${{ needs.image.outputs.digest }}
+          BRANCH: ${{ needs.check.outputs.branch }}
         run: |
           # The changelog's section for the version, the Docker majors it's certified for, and the
           # image by digest
@@ -259,7 +263,10 @@ jobs:
           printf '\n**Image:** `%s@%s`\n' "$IMAGE" "$DIGEST" >> notes.md
           prerelease=
           case "$VERSION" in *-*) prerelease=--prerelease ;; esac
-          gh release create "v$VERSION" --title "YorvoGate $VERSION" --notes-file notes.md --verify-tag $prerelease dist/*
+          # A patch of an older line never takes "Latest" from main's newest release
+          latest=
+          [ "$BRANCH" = main ] || latest=--latest=false
+          gh release create "v$VERSION" --title "YorvoGate $VERSION" --notes-file notes.md --verify-tag $prerelease $latest dist/*
 
       # The release as published, downloaded: every file there, in SHA256SUMS, and the copied ones
       # (the schemas, the AppArmor profile) the repo's at this tag
