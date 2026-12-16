@@ -29,9 +29,11 @@ commit() {
 	git push -q origin HEAD:main
 }
 tag() { git tag -s "$1" -m "$1" && git push -q origin "refs/tags/$1"; }
-passes() { ( "$script" "$1" ) > "$tmp/out" 2>&1 || { fail "$1 is refused: $(grep '::error::' "$tmp/out")"; }; }
+# The check as the Release workflow runs it: for the tag's commit, whatever job runs this test
+check() { ( GITHUB_SHA=$(git rev-parse "refs/tags/$1^{commit}") && export GITHUB_SHA && "$script" "$1" ) > "$tmp/out" 2>&1; }
+passes() { check "$1" || { fail "$1 is refused: $(grep '::error::' "$tmp/out")"; }; }
 refused() {
-	if ( "$script" "$1" ) > "$tmp/out" 2>&1; then
+	if check "$1"; then
 		fail "$1 passes"
 	elif ! grep -q "::error::$1 needs v1.0.0-rc.1 before it" "$tmp/out"; then
 		fail "$1 is refused for another reason: $(grep '::error::' "$tmp/out")"
