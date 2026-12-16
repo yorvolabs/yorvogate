@@ -706,7 +706,7 @@ func (d *docker) look(path, answer string) {
 func (d *docker) largeObjects(owner string, size int) {
 	labels := `{"com.docker.compose.project":"` + owner + `","a":"` + strings.Repeat("a", size) + `"}`
 
-	d.look("/containers/large/json", `{"Id":"`+strings.Repeat("a", 64)+`","Name":"/large","Config":{"Labels":`+labels+`},"HostConfig":{"NetworkMode":"large"},"NetworkSettings":{"Networks":{"large":{"NetworkID":"large"}}}}`)
+	d.look("/containers/large/json", `{"Id":"`+strings.Repeat("a", 64)+`","Name":"/large","Config":{"Labels":`+labels+`},"HostConfig":{"NetworkMode":"large","MaskedPaths":["/proc/kcore"],"ReadonlyPaths":["/proc/sys"]},"NetworkSettings":{"Networks":{"large":{"NetworkID":"large"}}}}`)
 	d.look("/networks/large", `{"Id":"large","Name":"`+owner+`_large","Internal":true,"Labels":`+labels+`}`)
 	d.look("/volumes/large", `{"Name":"large","Driver":"local","Labels":`+labels+`}`)
 }

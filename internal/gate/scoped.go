@@ -30,7 +30,10 @@ type scoped struct {
 	daemon *daemonState
 	// The listener's AppArmor profiles for builders, and whether any builder is accepted
 	builderProfiles []string
-	anyBuilder      bool
+	// approvable: the capabilities a person may approve on this listener, which a container holds in
+	// its own namespaces (config.ApprovableCapabilities)
+	approvable []string
+	anyBuilder bool
 	// The builder the request names, if it names one
 	builderName string
 	docker      *Docker
@@ -258,6 +261,10 @@ func (s *scoped) container() (bool, error) {
 		return true, s.builder(c)
 	}
 
+	if err := s.reachable(c); err != nil {
+		return false, err
+	}
+
 	return false, s.runsInside(c, false)
 }
 
@@ -265,17 +272,6 @@ func (s *scoped) container() (bool, error) {
 // (whatever their labels, they're the orchestrator's).
 func (s *scoped) owned(c *object) bool {
 	return c != nil && s.scope.OwnsAlone(c.Labels) && !s.scope.Builds(c.Name)
-}
-
-// ownContainerID is the full ID of one of the scope's own containers, by any name or ID Docker knows
-// it by.
-func (s *scoped) ownContainerID(id string) (string, bool) {
-	c, err := s.docker.Container(s.ctx, s.version, id)
-	if err != nil || c == nil || !s.owned(c) {
-		return "", false
-	}
-
-	return string(c.ID), true
 }
 
 // exec checks that an exec runs in one of the scope's containers, or is a builder's dial-stdio (only
@@ -299,6 +295,10 @@ func (s *scoped) exec() error {
 
 	switch {
 	case s.owned(c):
+		if err := s.reachable(c); err != nil {
+			return err
+		}
+
 		// An exec made before the scope was egress-free runs code in a container with a way out.
 		return s.runsInside(c, false)
 	case c != nil && s.scope.Builds(c.Name):
@@ -348,6 +348,9 @@ func (s *scoped) connect(body []byte) ([]byte, error) {
 
 	var found problems
 	s.endpoint(name, req.EndpointConfig, at(inPath, "id"), "EndpointConfig.", found.add)
+
+	// Its hostname becomes one of its DNS names on the network it joins
+	s.connectHostname(c, name, found.add)
 
 	if len(found) > 0 {
 		return nil, found.refusal(http.StatusForbidden, "network.connect")

@@ -139,7 +139,8 @@ var (
 		freeAs("a command in the container's own namespaces, and its timing", "Test", "Interval", "Timeout", "StartPeriod", "StartInterval", "Retries"))
 
 	containerConfig = decided("Config", reflect.TypeFor[container.Config](),
-		freeAs(ownContainer, "Hostname", "Domainname", "User", "AttachStdin", "AttachStdout", "AttachStderr", "ExposedPorts",
+		checkedBy("hostname (a DNS name on its networks)", "Hostname"),
+		freeAs(ownContainer, "Domainname", "User", "AttachStdin", "AttachStdout", "AttachStderr", "ExposedPorts",
 			"Tty", "OpenStdin", "StdinOnce", "Env", "Cmd", "ArgsEscaped", "Volumes", "WorkingDir", "Entrypoint", "NetworkDisabled",
 			"OnBuild", "StopSignal", "StopTimeout", "Shell"),
 		holding(freeAs(ownContainer, "Healthcheck"), healthcheck),

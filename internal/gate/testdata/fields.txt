@@ -113,7 +113,7 @@ container.create HostConfig.Umask *uint32 [HostConfig] free: the scope's own con
 container.create HostConfig.UsernsMode container.UsernsMode [HostConfig] checked: host
 container.create HostConfig.VolumeDriver string [HostConfig] checked: host
 container.create HostConfig.VolumesFrom []string [HostConfig] checked: host
-container.create Hostname string [Config] free: the scope's own container's setting, on its own namespaces and files
+container.create Hostname string [Config] checked: hostname (a DNS name on its networks)
 container.create Image string [Config] checked: image, readsImage
 container.create Labels map[string]string [Config] checked: ownLabels
 container.create NetworkDisabled bool [Config] free: the scope's own container's setting, on its own namespaces and files
