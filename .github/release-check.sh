@@ -1,8 +1,9 @@
 #!/bin/sh
 # Whether a version tag may be released: a release tag's form (vX.Y.Z or vX.Y.Z-rc.N), annotated and
 # signed by a key in .github/release-signers as main lists them (a tag's own commit can't add its
-# signer), on a commit of main, after v1.0.0-rc.1 from 1.x on, with the changelog's section for its
-# version. Whether CI passed on it is the Release workflow's next step.
+# signer), on its own maintenance branch (release/X.Y for vX.Y.*) once it exists, on main until then, after
+# v1.0.0-rc.1 from 1.x on, with the changelog's section for its version. Whether CI passed on it, on
+# that branch, is the Release workflow's next step: the branch goes to $GITHUB_OUTPUT as branch=.
 # Usage: .github/release-check.sh v0.4.0
 set -eu
 
@@ -43,8 +44,28 @@ if [ -n "${GITHUB_SHA:-}" ] && [ "$commit" != "$GITHUB_SHA" ]; then
 	exit 1
 fi
 
-if ! git merge-base --is-ancestor "$commit" origin/main; then
-	echo "::error::The tag's commit $commit isn't on main."
+# The maintenance branch of the tag's own X.Y once it exists, and main until then: a vX.Y.* on main
+# after release/X.Y was made would be main's newer code under X.Y's number, and a commit of
+# release/0.5 is never 1.0.1
+line=$(echo "$tag" | sed -E 's/^v([0-9]+\.[0-9]+)\..*/\1/')
+# (an error asking whether it exists fails the check: it never means main)
+status=0
+git ls-remote --exit-code --heads origin "release/$line" >/dev/null || status=$?
+
+case $status in
+0)
+	branch=release/$line
+	git fetch --quiet --no-tags --force origin "refs/heads/$branch:refs/remotes/origin/$branch"
+	;;
+2) branch=main ;;
+*)
+	echo "::error::Whether origin has release/$line couldn't be checked (git ls-remote: $status)."
+	exit 1
+	;;
+esac
+
+if ! git merge-base --is-ancestor "$commit" "origin/$branch"; then
+	echo "::error::The tag's commit $commit isn't on $branch, where $tag is released from."
 	exit 1
 fi
 
@@ -66,4 +87,10 @@ version=${tag#v}
 if ! git show "$commit:CHANGELOG.md" | grep -q "^## \[$version\] - [0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\$"; then
 	echo "::error::CHANGELOG.md has no section for $version: move [Unreleased] under it, as \"## [$version] - YYYY-MM-DD\", before tagging."
 	exit 1
+fi
+
+echo "$tag: on $branch"
+
+if [ -n "${GITHUB_OUTPUT:-}" ]; then
+	echo "branch=$branch" >>"$GITHUB_OUTPUT"
 fi
