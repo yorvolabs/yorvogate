@@ -1,0 +1,19 @@
+# Unix sockets with no socket_group: each is 0660, its group YorvoGate's own (the process's), or its
+# folder's where the folder is set-group-ID.
+# The admin listener, a trusted listener and a scope's socket alike. Quire Server's admin socket
+# relies on it. /run/yorvogate is the folder the test makes them in.
+version: 1
+upstream: unix:///run/yorvogate/docker.sock
+state_file: /run/yorvogate/state.json
+admin:
+  address: unix:///run/yorvogate/admin.sock
+listeners:
+  - name: trusted
+    address: unix:///run/yorvogate/trusted.sock
+    mode: trusted
+    allow:
+      system: read
+  - name: sites
+    scope_sockets: /run/yorvogate/sites
+    mode: scoped
+    scopes: /run/yorvogate/scopes
