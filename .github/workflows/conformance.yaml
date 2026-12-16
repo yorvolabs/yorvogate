@@ -102,7 +102,9 @@ jobs:
         run: |
           sudo cp examples/apparmor/yorvogate-buildkit-rootless /etc/apparmor.d/
           sudo apparmor_parser -r /etc/apparmor.d/yorvogate-buildkit-rootless
-          sudo aa-status | grep -q yorvogate-buildkit-rootless
+          # Read whole first: grep -q stops at the first match, and with pipefail aa-status could die of SIGPIPE
+          loaded=$(sudo aa-status)
+          grep -q yorvogate-buildkit-rootless <<<"$loaded"
       - name: The suite, then Quire Server's use
         env:
           YGC_APPARMOR: yorvogate-buildkit-rootless
