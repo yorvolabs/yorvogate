@@ -63,6 +63,8 @@ jobs:
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Docker Hub's images from Google's mirror of it (no pull limit)
+        run: test/ci/registry-mirror.sh
       - name: Run as this runner's user
         run: |
           echo "HOST_UID=$(id -u)" >> "$GITHUB_ENV"
