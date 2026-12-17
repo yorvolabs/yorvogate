@@ -22,6 +22,10 @@ on:
         required: false
         type: boolean
         default: false
+    secrets:
+      DOCKERHUB_TOKEN:
+        description: A read-only Docker Hub token, to pull without the anonymous limits
+        required: true
 
 permissions:
   contents: read
@@ -54,6 +58,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Sign in to Docker Hub, read-only (it refuses anonymous pulls at times)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Docker Hub's images from Google's mirror of it (no pull limit)
+        run: test/ci/registry-mirror.sh
       - name: Run as this runner's user
         run: |
           echo "HOST_UID=$(id -u)" >> "$GITHUB_ENV"
