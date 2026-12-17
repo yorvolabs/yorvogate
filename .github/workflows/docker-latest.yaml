@@ -103,6 +103,8 @@ jobs:
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Docker Hub's images from Google's mirror of it (no pull limit)
+        run: test/ci/registry-mirror.sh
       - name: Docker Engine ${{ needs.newest.outputs.certified }}
         env:
           DOCKER_VERSION: ${{ needs.newest.outputs.certified }}
