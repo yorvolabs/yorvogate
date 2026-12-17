@@ -94,6 +94,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Sign in to Docker Hub, read-only (it refuses anonymous pulls at times)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # The tag could have moved since it was checked.
       - name: Still the commit checked
@@ -167,6 +172,8 @@ jobs:
     with:
       version: ${{ needs.check.outputs.version }}
       digest: ${{ needs.image.outputs.digest }}
+    secrets:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   # Only an image whose binary passed: the version names it, the binaries and the GitHub release
   publish:
@@ -186,6 +193,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Sign in to Docker Hub, read-only (it refuses anonymous pulls at times)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Still the commit checked
         env:
