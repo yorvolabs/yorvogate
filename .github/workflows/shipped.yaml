@@ -18,6 +18,10 @@ on:
         description: The image's index digest (sha256:…)
         required: true
         type: string
+    secrets:
+      DOCKERHUB_TOKEN:
+        description: A read-only Docker Hub token, to pull without the anonymous limits
+        required: true
   workflow_dispatch:
     inputs:
       version:
@@ -62,6 +66,11 @@ jobs:
         with:
           ref: refs/tags/v${{ inputs.version }}
           persist-credentials: false
+      - name: Sign in to Docker Hub, read-only (it refuses anonymous pulls at times)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Run as this runner's user
         run: |
           echo "HOST_UID=$(id -u)" >> "$GITHUB_ENV"
