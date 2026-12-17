@@ -253,6 +253,26 @@ works "jane_shop: compose down" as jane_shop docker compose -p ygq-jane_shop -f 
 sed 's/shop.quire.internal/jane.quire.internal/' "$shop" > "$dir/jane_shop/site/other.yaml"
 refused "jane_shop: jane's site's alias" "isn't one of its own" as jane_shop docker compose -p ygq-jane_shop -f "$dir/jane_shop/site/other.yaml" up -d
 as jane_shop docker compose -p ygq-jane_shop -f "$dir/jane_shop/site/other.yaml" down --remove-orphans >/dev/null 2>&1
+# Nor as its container's hostname, which Docker's DNS answers on each network it joins
+sed 's/^    command:/    hostname: jane.quire.internal\n    command:/' "$shop" > "$dir/jane_shop/site/hostname.yaml"
+refused "jane_shop: jane's site's alias as its hostname" "would be a DNS name on the shared network ygq-edge" as jane_shop docker compose -p ygq-jane_shop -f "$dir/jane_shop/site/hostname.yaml" up -d
+as jane_shop docker compose -p ygq-jane_shop -f "$dir/jane_shop/site/hostname.yaml" down --remove-orphans >/dev/null 2>&1
+sed 's/^    command:/    hostname: ygq-jane_shop-web\n    command:/' "$shop" > "$dir/jane_shop/site/hostname.yaml"
+works "jane_shop: a hostname of its own" as jane_shop docker compose -p ygq-jane_shop -f "$dir/jane_shop/site/hostname.yaml" up -d --wait
+works "jane_shop: compose down" as jane_shop docker compose -p ygq-jane_shop -f "$dir/jane_shop/site/hostname.yaml" down --remove-orphans
+
+say "== A site's containers that the orchestrator made"
+# As Quire restores a site: with the site's label, on the trusted listener. One with nothing a site
+# may not have is the site's to use; one in the host's PID namespace is the site's to see and remove.
+works "the orchestrator makes one of jane's containers" orchestrator run -d --label "$yorvolabs_label" --label com.docker.compose.project=ygq-jane --name ygq-jane-restored-1 alpine:3.22 sleep 600
+works "jane execs in it" as jane docker exec ygq-jane-restored-1 true
+works "the orchestrator makes one in the host's PID namespace" orchestrator run -d --label "$yorvolabs_label" --label com.docker.compose.project=ygq-jane --name ygq-jane-hostpid-1 --pid host alpine:3.22 sleep 600
+refused "jane execs in that one" "has PidMode host" as jane docker exec ygq-jane-hostpid-1 true
+refused "jane joins its PID namespace" "has PidMode host" as jane docker run --rm --label org.yorvolabs.project=yorvogate --label com.docker.compose.project=ygq-jane --name ygq-jane-join-1 --pid container:ygq-jane-hostpid-1 --cap-drop ALL --security-opt no-new-privileges:true --memory 64m --pids-limit 64 --network ygq-jane_default alpine:3.22 true
+refused "jane copies out of it" "has PidMode host" as jane docker cp ygq-jane-hostpid-1:/etc/hostname "$dir/hostpid"
+works "jane inspects it" as jane docker inspect ygq-jane-hostpid-1
+works "jane removes it" as jane docker rm -f ygq-jane-hostpid-1
+works "jane removes the other" as jane docker rm -f ygq-jane-restored-1
 # jane's file listing jane_shop's container's name (under jane's ygq-jane_ too, but jane_shop's
 # prefix is longer): check refuses it. On a copy of the scopes, so the running gate keeps jane's.
 mkdir -p "$dir/check/scopes"

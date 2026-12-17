@@ -28,6 +28,8 @@ const (
 	CodeLabelNotOwn  Code = "scope.label-not-own"
 	CodeImageNotOwn  Code = "scope.image-not-own"
 	CodeObjectNotOwn Code = "scope.object-not-own"
+	// One of its own containers has what the scope may not have (made outside YorvoGate)
+	CodeContainerHostAccess Code = "scope.container-host-access"
 
 	CodeBodyMissing     Code = "body.missing"
 	CodeBodyUnexpected  Code = "body.unexpected"
@@ -100,12 +102,13 @@ var Codes = map[Code]string{
 	CodeListenerDenies:  "The endpoint isn't one of the trusted listener's groups.",
 	CodeScopeDenies:     "The endpoint isn't one a scope may use.",
 
-	CodeNotFound:     "The object isn't the scope's: answered as one that doesn't exist.",
-	CodeNameNotOwn:   "The name isn't under the scope's prefixes.",
-	CodeNameTaken:    "The name is under the scope's prefixes, but another owner's object has it.",
-	CodeLabelNotOwn:  "The object doesn't carry the scope's owner label, or carries another scope's.",
-	CodeImageNotOwn:  "The image name isn't in the scope's image namespaces.",
-	CodeObjectNotOwn: "What the request joins, mounts or prunes (a container, network or volume) isn't the scope's.",
+	CodeNotFound:            "The object isn't the scope's: answered as one that doesn't exist.",
+	CodeNameNotOwn:          "The name isn't under the scope's prefixes.",
+	CodeNameTaken:           "The name is under the scope's prefixes, but another owner's object has it.",
+	CodeLabelNotOwn:         "The object doesn't carry the scope's owner label, or carries another scope's.",
+	CodeImageNotOwn:         "The image name isn't in the scope's image namespaces.",
+	CodeObjectNotOwn:        "What the request joins, mounts or prunes (a container, network or volume) isn't the scope's.",
+	CodeContainerHostAccess: "It runs code in, reads, writes or joins one of the scope's containers that has what the scope may not have (the host's namespaces, devices or paths, more capabilities): one made outside YorvoGate. Recreate it through YorvoGate.",
 
 	CodeBodyMissing:     "The endpoint takes a body, and none came.",
 	CodeBodyUnexpected:  "The endpoint takes no body, and one came.",

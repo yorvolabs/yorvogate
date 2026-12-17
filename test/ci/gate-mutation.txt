@@ -6,5 +6,5 @@ a-c: admin allowed approvals approvals_admin ask authlimit blobs builders       
 containers-egress: containers daemon docker effects egress                                     # 291, 34
 endpoints-lists: endpoints fields gate headers imagelist images inflight info largeslot limits lists  # 239, 29
 liststream-load: liststream live load                                                          # 150, 29
-m-r: metrics networks pulls reasons refusals removal requestlog revoke                         # 140, 16
+m-r: metrics networks pulls reach reasons refusals removal requestlog revoke                         # 140, 16
 s-w: scoped sockets spool status streamlog taken tls upstream volumes webhook                  # 230, 27

@@ -59,6 +59,10 @@ type docker struct {
 	socket    string
 	// jane's builder as Docker has it: rootless, as a builder must be, unless a test changes it
 	builder map[string]any
+	// HostConfig fields of containers made outside the gate, by ID (setHostConfig), and hostnames
+	// other than Docker's (setHostname)
+	hostConfigs map[string]map[string]any
+	hostnames   map[string]string
 	// The API version Docker has ("1.56" unless a test changes it)
 	api string
 	// How long it takes to answer a lookup of an object that exists (none unless a test sets it)
@@ -256,6 +260,40 @@ func (d *docker) apiVersion() string {
 	}
 
 	return d.api
+}
+
+// Docker's own masked and read-only paths, as it fills them in when a container's create leaves them
+// unset (Docker 29.10.2's inspection); privileged and systempaths=unconfined leave them empty.
+var (
+	dockerMaskedPaths   = []string{"/proc/acpi", "/proc/asound", "/proc/interrupts", "/proc/kcore", "/proc/keys", "/proc/latency_stats", "/proc/sched_debug", "/proc/scsi", "/proc/timer_list", "/proc/timer_stats", "/sys/devices/virtual/powercap", "/sys/firmware"}
+	dockerReadonlyPaths = []string{"/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"}
+)
+
+// dockerHostname is the hostname Docker gives a container that wasn't given one.
+func dockerHostname(id string) string { return id[:min(12, len(id))] }
+
+// setHostConfig changes a container's inspection: its HostConfig's fields, as made outside the gate.
+func (d *docker) setHostConfig(id string, fields map[string]any) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.hostConfigs == nil {
+		d.hostConfigs = map[string]map[string]any{}
+	}
+
+	d.hostConfigs[id] = fields
+}
+
+// setHostname gives a container a hostname of its own, as its create asked.
+func (d *docker) setHostname(id, hostname string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.hostnames == nil {
+		d.hostnames = map[string]string{}
+	}
+
+	d.hostnames[id] = hostname
 }
 
 // rootlessBuilder is a builder's inspection as the orchestrator creates it (measured on the droplet):
@@ -705,7 +743,9 @@ func (d *docker) inspect(w http.ResponseWriter, r *http.Request) {
 	switch m[1] {
 	case "containers":
 		if o := find(d.allContainers(), m[2]); o != nil {
-			host, settings := map[string]any{}, map[string]any{}
+			// What Docker 29.10 fills in for a container made with none of them set (measured)
+			host := map[string]any{"MaskedPaths": dockerMaskedPaths, "ReadonlyPaths": dockerReadonlyPaths, "Runtime": "runc", "CgroupnsMode": "private", "IpcMode": "private"}
+			settings := map[string]any{}
 			for i, n := range containerNetworks[o.id] {
 				if i == 0 {
 					host["NetworkMode"] = n
@@ -721,7 +761,19 @@ func (d *docker) inspect(w http.ResponseWriter, r *http.Request) {
 				host["Memory"] = 512 << 20
 			}
 
-			answer = map[string]any{"Id": o.id, "Name": "/" + o.name, "Config": map[string]any{"Labels": o.labels}, "HostConfig": host, "NetworkSettings": map[string]any{"Networks": settings}}
+			hostname := dockerHostname(o.id)
+
+			d.mu.Lock()
+			for k, v := range d.hostConfigs[o.id] {
+				host[k] = v
+			}
+
+			if h, ok := d.hostnames[o.id]; ok {
+				hostname = h
+			}
+			d.mu.Unlock()
+
+			answer = map[string]any{"Id": o.id, "Name": "/" + o.name, "Config": map[string]any{"Labels": o.labels, "Hostname": hostname}, "HostConfig": host, "NetworkSettings": map[string]any{"Networks": settings}}
 			if o.id == janeBuilder {
 				d.mu.Lock()
 				answer = d.builder
