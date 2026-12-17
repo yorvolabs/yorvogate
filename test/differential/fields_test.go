@@ -65,6 +65,7 @@ var refusedElsewhere = map[string]string{
 	"container.create HostConfig.Memory":                                          "TestWhatReachesTheHostOrAnotherScopeIsRefused",
 	"container.create HostConfig.PidsLimit":                                       "TestWhatReachesTheHostOrAnotherScopeIsRefused",
 	"container.create HostConfig.MemorySwap":                                      "TestSwapIsBoundedByTheMemoryLimit",
+	"container.create Hostname":                                                   "TestAHostnameIsADNSNameOfItsOwn",
 	"container.create NetworkingConfig.EndpointsConfig{}.Aliases":                 "TestWhatReachesTheHostOrAnotherScopeIsRefused",
 	"container.create NetworkingConfig.EndpointsConfig{}.IPAMConfig":              "TestWhatReachesTheHostOrAnotherScopeIsRefused",
 	"container.create NetworkingConfig.EndpointsConfig{}.IPAMConfig.IPv4Address":  "TestWhatReachesTheHostOrAnotherScopeIsRefused",

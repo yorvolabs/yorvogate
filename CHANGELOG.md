@@ -4,6 +4,11 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Breaking (security)
+
+- A container create, or a network connect, whose hostname on a shared network isn't one of the scope's names or its aliases there is refused (`policy.network`). Leave the hostname unset, or use a name under the scope's prefixes.
+- Starting, restarting, unpausing, attaching to, exec'ing in, copying to or from, exporting or listing the processes of one of a scope's containers that has what the scope may not have is refused (`scope.container-host-access`), and so is a create that joins its namespaces or volumes. Recreate such a container through the scope's listener.
+
 ## [0.5.2] - 2026-12-15
 
 YorvoGate 0.5.2 fixes security flaws in 0.5.1 and earlier (below, and the advisory [GHSA-5fx9-6wcq-2fmp](https://github.com/yorvolabs/yorvogate/security/advisories/GHSA-5fx9-6wcq-2fmp)): update from 0.5.1. No configuration, scope-file or state-file change is needed, but four kinds of request that 0.5.1 allowed can be refused: those that check an image with over 1 MiB of labels, those that create something with a body over 4 MiB, many at once on objects with over 64 KiB of labels, and a prune that Docker can't limit to what is the scope's alone. Its notes include those of 0.5.2-rc.1, which it replaces.

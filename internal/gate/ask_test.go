@@ -831,3 +831,24 @@ func TestRequestKeysAreTheProcesss(t *testing.T) {
 		t.Errorf("keys: %s %s", k1, k2)
 	}
 }
+
+// A container with a capability the listener makes approvable (approved, or given by the
+// orchestrator) is its scope's to start and exec in: the capability stays in its own namespaces. One
+// that isn't approvable still isn't.
+func TestAContainerWithAnApprovableCapabilityIsReachedInto(t *testing.T) {
+	d := startDocker(t)
+	server, _ := askingGate(t, d, askingConfig(t, d, widely, noHold), "ask", NewApprovals())
+
+	d.setHostConfig(janePHP, map[string]any{"CapAdd": []string{"NET_ADMIN", "CAP_NET_RAW"}})
+
+	if status, answer := send(t, server, "POST", "/v1.56/containers/jane-php-1/start", "", asJane); status != http.StatusOK {
+		t.Errorf("approvable: %d %s", status, answer)
+	}
+
+	d.setHostConfig(janePHP, map[string]any{"CapAdd": []string{"NET_ADMIN", "SYS_ADMIN"}})
+
+	status, answer := send(t, server, "POST", "/v1.56/containers/jane-php-1/start", "", asJane)
+	if status != http.StatusForbidden || !strings.Contains(string(answer), "the capability SYS_ADMIN") || strings.Contains(string(answer), "NET_ADMIN") {
+		t.Errorf("not approvable: %d %s", status, answer)
+	}
+}

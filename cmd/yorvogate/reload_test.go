@@ -142,7 +142,7 @@ func fakeDocker(t *testing.T, dir string) string {
 			_ = conn.Close()
 		case strings.HasSuffix(r.URL.Path, "/containers/c1/json"):
 			// A container of scope site's
-			_, _ = w.Write([]byte(`{"Id": "c1c1c1c1c1c1", "Name": "/site-web-1", "Config": {"Labels": {"com.docker.compose.project": "site"}}, "HostConfig": {}}`))
+			_, _ = w.Write([]byte(`{"Id": "c1c1c1c1c1c1", "Name": "/site-web-1", "Config": {"Labels": {"com.docker.compose.project": "site"}}, "HostConfig": {"MaskedPaths": ["/proc/kcore"], "ReadonlyPaths": ["/proc/sys"]}}`))
 		case strings.HasSuffix(r.URL.Path, "/containers/json"):
 			_, _ = w.Write([]byte(`[]`))
 		case strings.HasSuffix(r.URL.Path, "/networks"):
