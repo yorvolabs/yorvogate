@@ -94,6 +94,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Sign in to Docker Hub, read-only (it refuses anonymous pulls at times)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Docker Hub's images from Google's mirror of it (no pull limit)
+        run: test/ci/registry-mirror.sh
 
       # The tag could have moved since it was checked.
       - name: Still the commit checked
@@ -109,6 +116,11 @@ jobs:
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # Its BuildKit doesn't use the daemon's mirrors: Docker Hub's base images from the same mirror
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - name: Sign in to ghcr.io
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -167,6 +179,8 @@ jobs:
     with:
       version: ${{ needs.check.outputs.version }}
       digest: ${{ needs.image.outputs.digest }}
+    secrets:
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   # Only an image whose binary passed: the version names it, the binaries and the GitHub release
   publish:
@@ -186,6 +200,13 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Sign in to Docker Hub, read-only (it refuses anonymous pulls at times)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Docker Hub's images from Google's mirror of it (no pull limit)
+        run: test/ci/registry-mirror.sh
 
       - name: Still the commit checked
         env:
