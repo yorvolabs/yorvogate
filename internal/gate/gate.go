@@ -557,6 +557,10 @@ func (g *Gate) decided(r *http.Request, entry *slog.Logger) (*http.Request, *sco
 				decision.version = req.Version.String()
 			}
 
+			if a := g.listener.Approvable; a != nil {
+				decision.approvable = a.Capabilities
+			}
+
 			return decision, found
 		}
 

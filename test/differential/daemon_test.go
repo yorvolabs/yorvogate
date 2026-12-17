@@ -314,8 +314,9 @@ func (c *containers) ContainerInspect(ctx context.Context, name string, options 
 
 	return &container.InspectResponse{
 		ID: o.id, Name: "/" + o.name,
-		Config:          &container.Config{Labels: o.labels, Image: "alpine:3.22"},
-		HostConfig:      &container.HostConfig{NetworkMode: container.NetworkMode(net)},
+		Config: &container.Config{Labels: o.labels, Image: "alpine:3.22"},
+		// Docker's own masked and read-only paths, which it fills in when a create leaves them unset
+		HostConfig:      &container.HostConfig{NetworkMode: container.NetworkMode(net), MaskedPaths: []string{"/proc/kcore", "/sys/firmware"}, ReadonlyPaths: []string{"/proc/sys"}},
 		State:           &container.State{Status: container.StateRunning, Running: true},
 		NetworkSettings: &container.NetworkSettings{Networks: map[string]*network.EndpointSettings{net: {}}},
 	}, nil, nil

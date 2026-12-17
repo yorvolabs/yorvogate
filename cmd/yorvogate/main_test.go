@@ -502,8 +502,8 @@ func TestCheckListsEgressLeaks(t *testing.T) {
 	answers := map[string]string{
 		"/info":                  `{"SecurityOptions": ["name=apparmor,profile=default", "name=seccomp,profile=builtin", "name=cgroupns"], "DefaultRuntime": "runc"}`,
 		"/containers/json":       `[{"Id": "a1"}, {"Id": "a2"}]`,
-		"/containers/a1/json":    `{"Id": "a1", "Name": "/ana-web-1", "Config": {}, "HostConfig": {"NetworkMode": "ana_default"}, "NetworkSettings": {"Networks": {"ana_default": {"NetworkID": "n1"}}}}`,
-		"/containers/a2/json":    `{"Id": "a2", "Name": "/ana-tool-1", "Config": {}, "HostConfig": {"NetworkMode": "ana_internal"}, "NetworkSettings": {"Networks": {"ana_internal": {"NetworkID": "n2"}}}}`,
+		"/containers/a1/json":    `{"Id": "a1", "Name": "/ana-web-1", "Config": {}, "HostConfig": {"NetworkMode": "ana_default", "MaskedPaths": ["/proc/kcore"], "ReadonlyPaths": ["/proc/sys"]}, "NetworkSettings": {"Networks": {"ana_default": {"NetworkID": "n1"}}}}`,
+		"/containers/a2/json":    `{"Id": "a2", "Name": "/ana-tool-1", "Config": {}, "HostConfig": {"NetworkMode": "ana_internal", "MaskedPaths": ["/proc/kcore"], "ReadonlyPaths": ["/proc/sys"]}, "NetworkSettings": {"Networks": {"ana_internal": {"NetworkID": "n2"}}}}`,
 		"/networks/n1":           `{"Id": "n1", "Name": "ana_default", "Internal": false}`,
 		"/networks/ana_default":  `{"Id": "n1", "Name": "ana_default", "Internal": false}`,
 		"/networks/n2":           `{"Id": "n2", "Name": "ana_internal", "Internal": true}`,

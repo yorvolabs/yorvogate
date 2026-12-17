@@ -90,6 +90,14 @@ func (s *scoped) createContainer(body []byte) ([]byte, error) {
 		add(CodeFieldNotAllowed, at(inBody, "NetworkingConfig."+f), allowUnset(), "NetworkingConfig.%s isn't allowed", f)
 	}
 
+	joins := map[string]bool{}
+	if req.NetworkingConfig != nil {
+		for n := range req.NetworkingConfig.EndpointsConfig {
+			joins[n] = true
+		}
+	}
+
+	s.hostname(req.Config.Hostname, req.HostConfig.NetworkMode, joins, add)
 	s.networking(&req.HostConfig.NetworkMode, req.NetworkingConfig, add)
 
 	if len(found) > 0 {
@@ -239,18 +247,14 @@ func (s *scoped) host(h *container.HostConfig, add adder) {
 	// Another of its own containers' namespace, by the ID the check found: by its name, Docker would
 	// look it up again, and the name may be another container's by then.
 	if other := h.PidMode.Container(); other != "" {
-		if id, ok := s.ownContainerID(other); ok {
-			h.PidMode = container.PidMode("container:" + id)
-		} else {
-			add(CodeObjectNotOwn, field("PidMode"), allowOwn(nil), "PidMode: container:%s isn't one of its own", other)
+		if c := s.joined(other, field("PidMode"), "PidMode", "PidMode: container:"+other+" isn't one of its own", add); c != nil {
+			h.PidMode = container.PidMode("container:" + string(c.ID))
 		}
 	}
 
 	if other := h.IpcMode.Container(); other != "" {
-		if id, ok := s.ownContainerID(other); ok {
-			h.IpcMode = container.IpcMode("container:" + id)
-		} else {
-			add(CodeObjectNotOwn, field("IpcMode"), allowOwn(nil), "IpcMode: container:%s isn't one of its own", other)
+		if c := s.joined(other, field("IpcMode"), "IpcMode", "IpcMode: container:"+other+" isn't one of its own", add); c != nil {
+			h.IpcMode = container.IpcMode("container:" + string(c.ID))
 		}
 	}
 
@@ -328,15 +332,14 @@ func (s *scoped) host(h *container.HostConfig, add adder) {
 	// By the ID the check found, as namespaces are (its :ro or :rw kept)
 	for i, from := range h.VolumesFrom {
 		other, mode, moded := strings.Cut(from, ":")
-		id, ok := s.ownContainerID(other)
+		c := s.joined(other, at(inBody, index("HostConfig.VolumesFrom", i)), "VolumesFrom", "VolumesFrom: "+other+" isn't one of its own containers", add)
 
 		switch {
-		case !ok:
-			add(CodeObjectNotOwn, at(inBody, index("HostConfig.VolumesFrom", i)), allowOwn(nil), "VolumesFrom: %s isn't one of its own containers", other)
+		case c == nil:
 		case moded:
-			h.VolumesFrom[i] = id + ":" + mode
+			h.VolumesFrom[i] = string(c.ID) + ":" + mode
 		default:
-			h.VolumesFrom[i] = id
+			h.VolumesFrom[i] = string(c.ID)
 		}
 	}
 
@@ -509,16 +512,15 @@ func (s *scoped) networking(pinned *container.NetworkMode, nc *network.Networkin
 		return
 	case strings.HasPrefix(string(mode), "container:"):
 		other := strings.TrimPrefix(string(mode), "container:")
-		c, err := s.docker.Container(s.ctx, s.version, other)
+		c := s.joined(other, modeField, "NetworkMode", "NetworkMode container:"+other+" isn't one of its own containers", add)
 
-		if err == nil && s.owned(c) {
+		if c != nil {
 			// By the ID the check found, not the name Docker would look up again
 			*pinned = container.NetworkMode("container:" + string(c.ID))
 		}
 
 		switch {
-		case err != nil || !s.owned(c):
-			add(CodeObjectNotOwn, modeField, allowOwn(nil), "NetworkMode container:%s isn't one of its own containers", other)
+		case c == nil:
 		case s.egressFree():
 			// The one it joins may have been made before the scope was egress-free.
 			if outside, err := external(s.ctx, s.docker, s.version, c.inspection); err != nil {
