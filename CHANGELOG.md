@@ -4,6 +4,10 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [0.5.3-rc.1] - 2026-12-17
+
+A release candidate of 0.5.3, to try it on real hosts before 0.5.3. It isn't for production. No configuration, scope-file or state-file change is needed, but two kinds of request a scope could send to 0.5.2 are refused (below).
+
 ### Breaking (security)
 
 - A container create, or a network connect, whose hostname on a shared network isn't one of the scope's names or its aliases there is refused (`policy.network`). Leave the hostname unset, or use a name under the scope's prefixes.
@@ -287,7 +291,8 @@ The first release.
 - **Every decision logged** as JSON; every refusal a Docker-style error that says why.
 - **Releases:** an image for x86_64 and arm64 (static, on distroless, as a user without privileges), with its SBOM and build provenance; reproducible binaries with signed checksums. The image of this release isn't signed: image signatures start with 0.2.0.
 
-[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v0.5.3-rc.1...HEAD
+[0.5.3-rc.1]: https://github.com/yorvolabs/yorvogate/compare/v0.5.2...v0.5.3-rc.1
 [0.5.2]: https://github.com/yorvolabs/yorvogate/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/yorvolabs/yorvogate/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/yorvolabs/yorvogate/compare/v0.4.0...v0.5.0
