@@ -70,6 +70,7 @@ chmod 600 "$dir/scopes/"*.json
 # Quire Server's own configuration (test/conformance/quire, pinned to the commit it's from), with
 # only its paths moved to this test's: the policy under test is the one Quire runs.
 sed -e "s|unix:///run/yorvogate/trusted/trusted.sock|unix://$dir/orchestrator.sock|" \
+	-e "s|unix:///run/yorvogate/admin/admin.sock|unix://$dir/admin.sock|" \
 	-e "s|scope_sockets: /run/yorvogate/sites|scope_sockets: $dir/sockets|" \
 	-e "s|scopes: /etc/yorvogate/sites|scopes: $dir/scopes|" \
 	-e "s|state_file: /var/lib/quire-gate/|state_file: $dir/state/|" \
@@ -87,6 +88,9 @@ direct image inspect alpine:3.22 >/dev/null 2>&1 || direct pull -q alpine:3.22 >
 direct image inspect "$buildkit" >/dev/null 2>&1 || direct pull -q "$buildkit" >/dev/null
 
 DOCKER_CONFIG="$dir/orchestrator" docker context create quire --docker "host=unix://$dir/orchestrator.sock" >/dev/null
+
+say "== The admin listener (health and metrics, on a unix socket)"
+works "admin socket: only its owner and group may connect (0660)" test "$(stat -c %a "$dir/admin.sock")" = 660
 
 say "== The orchestrator (trusted, on a unix socket)"
 works "network create (shared)" orchestrator network create --label "$yorvolabs_label" ygq-edge
