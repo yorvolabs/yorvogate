@@ -3,4 +3,4 @@
 # To follow Quire Server: copy its gate/yorvogate.yaml here and set commit to the commit it's from.
 repository=https://github.com/quirecms/server
 path=gate/yorvogate.yaml
-commit=97a5fb88430f505e0474b3f00fe784d3d68a927a
+commit=24cf63ddd42f5910413dff5625968a233269f620
