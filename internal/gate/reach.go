@@ -251,7 +251,7 @@ func (s *scoped) hostAccess(c *object, seen map[string]bool) []string {
 		source, _, _ := strings.Cut(b, ":")
 		if strings.HasPrefix(source, "/") {
 			note("a bind mount of %s", source)
-		} else if err := s.volumeSource(source); err != nil {
+		} else if _, err := s.volumeSource(source); err != nil {
 			note("a mount of the volume %s (%v)", source, err)
 		}
 	}
@@ -264,7 +264,7 @@ func (s *scoped) hostAccess(c *object, seen map[string]bool) []string {
 		case m.VolumeOptions != nil && m.VolumeOptions.DriverConfig != nil && !plainLocal(m.VolumeOptions.DriverConfig.Name, m.VolumeOptions.DriverConfig.Options):
 			note("a mount of the volume %s with driver options", m.Source)
 		case m.Source != "":
-			if err := s.volumeSource(m.Source); err != nil {
+			if _, err := s.volumeSource(m.Source); err != nil {
 				note("a mount of the volume %s (%v)", m.Source, err)
 			}
 		}

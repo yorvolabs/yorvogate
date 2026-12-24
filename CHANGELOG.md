@@ -14,6 +14,10 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 - A release's image is signed in a job of its own, which runs only cosign: the job that builds and scans the image can't sign. The image is built with BuildKit pinned by digest and without QEMU, whose installer ran privileged. The signature's identity, and how you check it, stay the same.
 - The Release workflow refuses a tag that was signed under another version's name.
 
+### Fixed
+
+- A volume that Docker creates for a bind (`docker run -v name:/path`) carries the scope's owner label, as one it creates for a mount does. Before, it was no one's: the scope couldn't mount it again, inspect it or remove it. One made that way earlier stays unlabeled: remove it through a trusted listener or Docker itself.
+
 ## [1.0.0-rc.1] - 2026-12-16
 
 A release candidate of 1.0.0, to try 1.0 on real hosts before 1.0.0. It isn't for production. From 1.0, what YorvoGate reads, gives and answers holds for every 1.x release: you can update and roll back within 1.x without changing your files, your scripts or what you match on ([what every 1.x keeps](https://github.com/yorvolabs/yorvogate/blob/v1.0.0-rc.1/docs/compatibility.md)). From 0.5.2, update without changes: it reads 0.5.2's configuration, scope files and state file, and refuses nothing that 0.5.2 allows.

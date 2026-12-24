@@ -343,16 +343,82 @@ func (s *scoped) host(h *container.HostConfig, add adder) {
 		}
 	}
 
+	// A bind has no place for labels, so one whose volume Docker would create becomes the mount it is
+	// to Docker, which carries the scope's owner label (createContainer): without it, the volume would
+	// be no one's.
+	var kept []string
+
+	var made []mount.Mount
+
 	for i, b := range h.Binds {
 		source, _, _ := strings.Cut(b, ":")
-		if err := s.volumeSource(source); err != nil {
+
+		exists, err := s.volumeSource(source)
+		if err != nil {
 			add(CodeHostAccess, at(inBody, index("HostConfig.Binds", i)), allowOwn(nil), "Binds %q: %v", b, err)
+		}
+
+		if m, ok := asMount(b, h.Tmpfs); ok && !exists {
+			made = append(made, m)
+		} else {
+			kept = append(kept, b)
 		}
 	}
 
 	for i, m := range h.Mounts {
 		s.mount(m, index("HostConfig.Mounts", i), add)
 	}
+
+	h.Binds, h.Mounts = kept, append(h.Mounts, made...)
+}
+
+// asMount is a named volume's bind ("name:/path" or "name:/path:mode") as a mount, read as Docker
+// reads it (moby v2.0.0-beta.31, daemon/volume/mounts/linux_parser.go, ParseMountRaw); false when no
+// mount says the same (an SELinux label, a propagation), or when Docker refuses the bind, which is
+// then Docker's to say (a mode it doesn't know or given twice, a path that isn't absolute, a tmpfs at
+// the same path).
+func asMount(bind string, tmpfs map[string]string) (mount.Mount, bool) {
+	parts := strings.Split(bind, ":")
+	if len(parts) < 2 || len(parts) > 3 || !path.IsAbs(parts[1]) {
+		return mount.Mount{}, false
+	}
+
+	if _, taken := tmpfs[path.Clean(parts[1])]; taken {
+		return mount.Mount{}, false
+	}
+
+	m := mount.Mount{Type: mount.TypeVolume, Source: parts[0], Target: parts[1]}
+
+	if len(parts) == 2 || parts[2] == "" {
+		return m, true
+	}
+
+	seen := map[string]bool{}
+
+	for _, mode := range strings.Split(parts[2], ",") {
+		kind := mode
+
+		switch mode {
+		case "ro", "rw":
+			kind = "access"
+			m.ReadOnly = mode == "ro"
+		case "nocopy":
+			m.VolumeOptions = &mount.VolumeOptions{NoCopy: true}
+		case "consistent", "cached", "delegated":
+			// Nothing to Docker on Linux
+			kind = "consistency"
+		default:
+			return mount.Mount{}, false
+		}
+
+		if seen[kind] {
+			return mount.Mount{}, false
+		}
+
+		seen[kind] = true
+	}
+
+	return m, true
 }
 
 // resources checks a new container's limits: what the listener requires, and what reaches the host's
@@ -426,7 +492,7 @@ func (s *scoped) mount(m mount.Mount, base string, add adder) {
 	switch m.Type {
 	case mount.TypeVolume:
 		if m.Source != "" {
-			if err := s.volumeSource(m.Source); err != nil {
+			if _, err := s.volumeSource(m.Source); err != nil {
 				add(CodeMount, field("Source"), allowOwn(nil), "mount of %q: %v", m.Source, err)
 			}
 		}
@@ -462,33 +528,33 @@ func (s *scoped) mount(m mount.Mount, base string, add adder) {
 }
 
 // volumeSource checks a named volume a container mounts: a name of the scope's, never a host path,
-// and if it exists, its own.
-func (s *scoped) volumeSource(source string) error {
+// and if it exists, its own. It tells whether it exists.
+func (s *scoped) volumeSource(source string) (bool, error) {
 	if hostPath(source) {
-		return errors.New("only named volumes of its own, never a host path")
+		return false, errors.New("only named volumes of its own, never a host path")
 	}
 
 	if !s.scope.Names(source) {
-		return fmt.Errorf("the volume %q isn't one of its own names", source)
+		return false, fmt.Errorf("the volume %q isn't one of its own names", source)
 	}
 
 	v, err := s.docker.Volume(s.ctx, s.version, source)
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	if v != nil && !s.scope.OwnsAlone(v.Labels) {
-		return fmt.Errorf("the volume %q isn't its own", source)
+		return true, fmt.Errorf("the volume %q isn't its own", source)
 	}
 
 	// Its labels can say it's the scope's while its driver binds a host path (a local volume with
 	// o=bind,device=/,type=none, or any non-local driver). Checked at use, not only at create,
 	// because the scope may not have created it: an orchestrator provisions labelled volumes.
 	if v != nil && !plainLocal(v.Driver, v.Options) {
-		return fmt.Errorf("the volume %q has driver options that could bind a host path; only a plain local volume may be mounted", source)
+		return true, fmt.Errorf("the volume %q has driver options that could bind a host path; only a plain local volume may be mounted", source)
 	}
 
-	return nil
+	return v != nil, nil
 }
 
 // networking checks the networks a container joins: its own, or the shared ones its scope names
