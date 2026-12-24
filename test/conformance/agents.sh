@@ -77,6 +77,12 @@ works "docker exec" ana docker exec ygca-ana-web sh -c 'echo hi > /tmp/hi'
 if ana docker logs ygca-ana-web 2>&1 | grep -q started; then ok "docker logs"; else ko "docker logs" "$(ana docker logs ygca-ana-web 2>&1)"; fi
 works "docker run --rm (a one-off)" ana docker run --rm --name ygca-ana-once --label "$label=ygca-ana" --label "$yorvolabs_label" --network none alpine:3.22 true
 works "docker rm -f" ana docker rm -f ygca-ana-web
+works "docker run -v (a new volume)" ana docker run --rm --name ygca-ana-once --label "$label=ygca-ana" --label "$yorvolabs_label" --network none -v ygca-ana-data:/data:nocopy alpine:3.22 sh -c 'echo kept > /data/file'
+works "the volume is its own: mounted again, read-only" ana docker run --rm --name ygca-ana-once --label "$label=ygca-ana" --label "$yorvolabs_label" --network none -v ygca-ana-data:/data:ro alpine:3.22 sh -c 'grep -q kept /data/file && ! touch /data/x 2>/dev/null'
+works "a new volume, read-only" ana docker run --rm --name ygca-ana-once --label "$label=ygca-ana" --label "$yorvolabs_label" --network none -v ygca-ana-ro:/data:ro alpine:3.22 sh -c '! touch /data/x 2>/dev/null'
+if output=$(ana docker run --rm --name ygca-ana-once --label "$label=ygca-ana" --network none -v ygca-ana-twice:/data -v ygca-ana-again:/data alpine:3.22 true 2>&1); then ko "two new volumes at one path are Docker's to refuse"; elif printf '%s' "$output" | grep -qi 'duplicate mount point'; then ok "two new volumes at one path are Docker's to refuse"; else ko "two new volumes at one path are Docker's to refuse" "$output"; fi
+works "docker volume rm (each its own)" ana docker volume rm ygca-ana-data ygca-ana-ro
+ana docker volume rm -f ygca-ana-twice ygca-ana-again >/dev/null 2>&1
 
 ana sh -c 'mkdir -p /tmp/app && printf "services:\n  web:\n    image: alpine:3.22\n    command: [sleep, \"600\"]\n    labels: [org.yorvolabs.project=yorvogate]\nnetworks:\n  default: {labels: [org.yorvolabs.project=yorvogate]}\n" > /tmp/app/compose.yaml'
 works "compose up --wait (project = its owner)" ana docker compose -p ygca-ana -f /tmp/app/compose.yaml up -d --wait
