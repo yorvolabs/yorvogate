@@ -74,7 +74,8 @@ jobs:
           [ "$status $conclusion" = "completed success" ] || { echo "::error::CI's run on $GITHUB_SHA: $status, $conclusion ($url). No release without it."; exit 1; }
           echo "CI passed: $url"
 
-  # The image, pushed by its digest, scanned and signed; nothing names it yet
+  # The image, pushed by its digest and scanned; nothing names it yet. No signing identity here: what
+  # builds it (BuildKit, the scanners) can't sign.
   image:
     name: The image
     needs: check
@@ -83,7 +84,6 @@ jobs:
     permissions:
       contents: read
       packages: write   # the image on ghcr.io
-      id-token: write   # Sigstore's keyless signing: this workflow's identity
     outputs:
       digest: ${{ steps.image.outputs.digest }}
     env:
@@ -112,11 +112,12 @@ jobs:
             exit 1
           fi
 
-      - name: Set up QEMU (arm64)
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      # No QEMU: the Dockerfile cross-compiles, and only copies into the arm64 image. BuildKit by its
+      # digest, the one CI's Image job builds with (test/ci/pinned-builders.sh): moved by hand.
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
+          driver-opts: image=moby/buildkit:v0.35.0@sha256:aa632b921ef07411d2cb77292cd34213d4f7b384001d6fceef1e1f25bf9752bb
           # Its BuildKit doesn't use the daemon's mirrors: Docker Hub's base images from the same mirror
           buildkitd-config-inline: |
             [registry."docker.io"]
@@ -144,7 +145,7 @@ jobs:
           sbom: generator=docker/buildkit-syft-scanner:stable-1@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
 
       - name: No known flaw with a fix in it
-        # Before it's signed: an image that fails here never checks out. Signed in (a new package may
+        # Before it's signed ("Sign the image"): an image that fails here never checks out. Signed in (a new package may
         # still be private), its database from Google's mirror first (ghcr.io limits anonymous
         # downloads), and what it said an annotation.
         env:
@@ -160,18 +161,38 @@ jobs:
           fi
           printf '%s\n' "$out"
 
+  # Its signature, in a job of its own once the scan passed: only cosign runs beside the identity
+  sign:
+    name: Sign the image
+    needs: image
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      packages: write   # the signature, beside the image on ghcr.io
+      id-token: write   # Sigstore's keyless signing: this workflow's identity
+    steps:
+      - name: Sign in to ghcr.io
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.4
-
-      - name: Sign the image
-        run: cosign sign --yes "$IMAGE@${{ steps.image.outputs.digest }}"
+      - name: Sign the digest that was built and scanned
+        env:
+          IMAGE: ghcr.io/yorvolabs/yorvogate
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          echo "$DIGEST" | grep -Eqx 'sha256:[0-9a-f]{64}' || { echo "::error::Not a digest: '$DIGEST'"; exit 1; }
+          cosign sign --yes "$IMAGE@$DIGEST"
 
   # The image's own binary, on a machine of each platform, before anything is published
   shipped:
     name: Run what ships
-    needs: [check, image]
+    needs: [check, image, sign]
     permissions:
       contents: read
       packages: read
@@ -217,8 +238,6 @@ jobs:
             exit 1
           fi
 
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Sign in to ghcr.io
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:

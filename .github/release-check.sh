@@ -31,6 +31,14 @@ if [ "$(git cat-file -t "refs/tags/$tag")" != tag ]; then
 	exit 1
 fi
 
+# The name it was signed under: a signed tag pushed again under another version's name keeps its
+# signature, which says nothing of the ref
+named=$(git cat-file tag "refs/tags/$tag" | sed -n '/^$/q;s/^tag //p')
+if [ "$named" != "$tag" ]; then
+	echo "::error::The tag object under $tag was made as $named: a release's tag is signed under its own name."
+	exit 1
+fi
+
 if ! git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$signers" tag -v "$tag"; then
 	echo "::error::The tag $tag isn't signed by a key in .github/release-signers."
 	exit 1
