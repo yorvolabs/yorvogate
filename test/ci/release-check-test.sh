@@ -76,6 +76,14 @@ commit 0.6.0 1.0.0 1.0.0-rc.2 1.0.0-rc.1 1.1.0 latest
 tag v1.1.0
 passes v1.1.0
 
+# A signed tag pushed again under another version's name, which its commit's changelog has. Its message
+# claims that name too.
+commit 0.6.0 1.0.0 1.0.0-rc.2 1.0.0-rc.1 1.1.0 1.2.0 renamed
+git tag -s v1.0.0-rc.3 -m 'tag v1.2.0'
+git update-ref refs/tags/v1.2.0 "$(git rev-parse refs/tags/v1.0.0-rc.3)"
+git push -q origin refs/tags/v1.2.0
+refused v1.2.0 "The tag object under v1.2.0 was made as v1.0.0-rc.3: a release's tag is signed under its own name."
+
 # A maintenance branch from 0.6.0: its own 0.6.x is released from it, nothing else is
 git switch -q -c release/0.6 v0.6.0
 printf '## [0.6.1] - 2026-12-16\n## [0.6.1-rc.1] - 2026-12-16\n## [1.1.1] - 2026-12-16\n## [0.7.0] - 2026-12-16\n' > CHANGELOG.md

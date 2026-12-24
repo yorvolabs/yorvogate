@@ -166,13 +166,17 @@ jobs:
         run: test/ci/gate-mutation-test.sh
       - name: 1.0's contract is as 1.0.0-rc.1 has it
         run: test/ci/contract-frozen.sh
-      - name: The release check refuses a 1.x release before 1.0.0-rc.1
+      - name: The release check refuses a 1.x release before 1.0.0-rc.1, and a tag signed under another name
         run: test/ci/release-check-test.sh
+      - name: Images are built with BuildKit by one digest, without QEMU
+        run: test/ci/pinned-builders.sh
+      - name: That check catches an image that isn't pinned
+        run: test/ci/pinned-builders-test.sh
 
   image:
     name: Image
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -194,6 +198,28 @@ jobs:
           ! docker run --rm --entrypoint sh yorvogate:ci -c true 2>/dev/null
       - name: No known flaw with a fix in it
         run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image --quiet --db-repository mirror.gcr.io/aquasec/trivy-db,ghcr.io/aquasecurity/trivy-db --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 yorvogate:ci
+
+      # As the Release workflow builds it, but not pushed: both platforms without QEMU, with their
+      # SBOMs and provenance
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.0@sha256:aa632b921ef07411d2cb77292cd34213d4f7b384001d6fceef1e1f25bf9752bb
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      - name: Build it for both platforms, as a release does
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          pull: true
+          outputs: type=oci,dest=/tmp/image.tar
+          build-args: VERSION=ci
+          provenance: mode=max
+          sbom: generator=docker/buildkit-syft-scanner:stable-1@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+      - name: Both platforms, each with its SBOM and provenance
+        run: test/ci/image-attested.sh /tmp/image.tar linux/amd64 linux/arm64
 
   # One job per package, side by side: all five in one job outgrew an hour. The gate's files are
   # split into jobs of their own (below)
