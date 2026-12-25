@@ -123,6 +123,46 @@ func TestARemovalStartedKeepsTheScopeExpired(t *testing.T) {
 	}
 }
 
+// Every scope whose removal has started stays expired, not only the last: a removal's start keeps the
+// records of those before it, in the process and in the state file.
+func TestRemovalsStartedKeepEachOther(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(t.TempDir(), "state.json")
+	folders := []Folder{{Listener: "agents", Dir: dir, ExpiryRemoval: true}}
+	names := []string{"agent", "second", "third"}
+	file := func(name string, expires time.Time) string {
+		return strings.NewReplacer(digest(tok("a")), digest(tok(name)), `"agent"`, `"`+name+`"`, "agent-", name+"-").Replace(agentFile(expires, "remove"))
+	}
+
+	for _, name := range names {
+		write(t, dir, name, file(name, time.Now().Add(-time.Minute)))
+	}
+
+	r := NewRegistry(folders, state)
+	reload(t, r)
+
+	for _, name := range names {
+		if err := r.StartRemoval(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Later expires, which only the records withstand
+	for _, name := range names {
+		write(t, dir, name, file(name, time.Now().Add(time.Hour)))
+	}
+
+	for which, r := range map[string]*Registry{"running": r, "restarted": NewRegistry(folders, state)} {
+		reload(t, r)
+
+		for _, name := range names {
+			if s, err := r.Store("agents").Get(name); err != nil || !s.Expired(time.Now()) || !r.Removing(name) {
+				t.Errorf("%s: %s is back: %v", which, name, err)
+			}
+		}
+	}
+}
+
 // A removal isn't started when its record can't be kept: a restart would bring the scope back.
 func TestARemovalStartsOnlyOnceRecorded(t *testing.T) {
 	dir, stateDir := t.TempDir(), t.TempDir()

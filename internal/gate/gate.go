@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,7 +57,7 @@ type Gate struct {
 	// An mTLS listener's files: whose CAs, as last read, its client certificates must still chain to
 	tls *TLSFiles
 	// The headers a scope sent that weren't forwarded, each warned of once
-	dropped *sync.Map
+	dropped *droppedNames
 	// How long its recent decisions took, each endpoint's: a refusal is held as long (refusals.go)
 	decisions *decisionTimes
 	// What each scope holds on the listener: requests in flight, and (a token or mTLS listener's)
@@ -155,7 +156,7 @@ func Registry(c *config.Config) *scope.Registry {
 func New(c *config.Config, l config.Listener, upstream *Upstream, scopes *scope.Registry, defaults *Defaults, spool *Spool, log *slog.Logger) *Gate {
 	g := &Gate{
 		config: c, listener: l, upstream: upstream, registry: scopes, defaults: defaults, log: log.With("listener", l.Name),
-		inflight: newInflight(), closing: &atomic.Pointer[string]{}, streams: &streams{}, dropped: &sync.Map{}, decisions: &decisionTimes{},
+		inflight: newInflight(), closing: &atomic.Pointer[string]{}, streams: &streams{}, dropped: &droppedNames{}, decisions: &decisionTimes{},
 		requests: newScopeCounts(), connections: newScopeCounts(), large: newLargeSlots(), lookups: newLookupSlots(),
 	}
 	// A trusted listener's own lookups too: scope status lists a scope's taken names
@@ -200,6 +201,13 @@ func (g *Gate) now() (*Gate, bool) {
 // streams ended by it are logged with that reason.
 func (g *Gate) Closing(why string) {
 	g.closing.Store(&why)
+}
+
+// Release gives back what the gate keeps open while no request is answered: its listener has closed.
+func (g *Gate) Release() {
+	if g.docker != nil {
+		g.docker.Release()
+	}
 }
 
 // Idle waits until no request of the listener's is being handled, or the context ends.
@@ -255,7 +263,7 @@ func (r *refusal) Error() string { return r.reason }
 
 // refuse is a refusal of one problem: its code, where it is, and what's allowed there.
 func refuse(status int, code Code, at where, allowed *Allowed, format string, args ...any) *refusal {
-	reason := fmt.Sprintf(format, args...)
+	reason := problemText(format, args...)
 
 	return &refusal{status: status, code: code, reason: reason, problems: []problem{{code: code, at: at, allowed: allowed, text: reason}}, total: 1}
 }
@@ -273,6 +281,10 @@ func (r *refusal) codes() []Code {
 // ServeHTTP decides on a request, and forwards it if it's allowed.
 func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer g.inflight.begin()()
+
+	// Whatever way the request ends, what's left of its body holds its connection no longer than this
+	body := arrives(w, r)
+	defer body.within(unreadTimeout.get())
 
 	g, ok := g.now()
 	if !ok {
@@ -320,21 +332,8 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			scopeName = decision.scope.Name
 		}
 
-		// A scope past its limits is logged within the per-scope and global limits: its refusals can
-		// come by the thousand a second. Every one is counted.
-		write := true
-		if refused.code == CodeScopeRequests || refused.code == CodeScopeConnections {
-			var dropped int
-
-			write, dropped = g.metrics.limitLogged(scopeName, time.Now())
-			if dropped > 0 {
-				g.log.Warn("refused lines dropped", "log_version", LogVersion, "dropped", dropped)
-			}
-		}
-
-		if write {
-			entry.Warn("refused", append(logged, refused.logged...)...)
-		}
+		// Within limits, since refusals can come by the thousand a second. Every one is counted.
+		g.logRefused(entry, r, scopeName, refused.code, append(logged, refused.logged...)...)
 
 		g.metrics.decided(g.listener.Name, g.endpointOf(r, decision), refused, scopeName, sinceStart(r.Context()))
 
@@ -345,24 +344,23 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// An authentication failure closes its connection: its cause is logged after the answer, and
 		// a next request on the same connection would wait for that, so its time would tell the cause.
 		// (It also bounds what a client that doesn't authenticate can do with one connection.)
-		if refused.cause != nil || refused.closes {
+		closes := refused.cause != nil || refused.closes
+		if closes {
 			w.Header().Set("Connection", "close")
 		}
 
 		answerRefusal(w, refused)
 
-		// One past its scope's limits is closed at once, not after the server's half-second linger,
-		// in which it would hold one of every scoped listener's connections (a scope reconnecting fast
-		// enough would take them all)
-		if refused.closes {
+		// Closed at once, not after the server's half-second linger, in which it would hold one of the
+		// listener's connections that aren't a scope's yet, or one of every scoped listener's (a client
+		// reconnecting fast enough would take them all)
+		if closes {
 			closeSoon(w)
 		}
 
 		// Why authentication failed, once the client has its answer: counted always, logged within
 		// the per-source and global limits (authlimit.go)
 		if refused.cause != nil {
-			_ = http.NewResponseController(w).Flush()
-
 			fields := refused.cause()
 			g.metrics.authFailed(g.listener.Name, fmt.Sprint(fields[1]))
 
@@ -385,12 +383,22 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// defaults read before (daemon.go)
 	forward = forward.WithContext(context.WithValue(forward.Context(), dockerFailedKey{}, func(err error) {
 		g.metrics.dockerFailed(g.listener.Name)
+		g.defaults.Suspect(err)
 
-		// A client that went isn't Docker down
-		if r.Context().Err() == nil {
-			g.defaults.Suspect(err)
+		fields := []any{"endpoint", g.endpointOf(r, decision), "error", err}
+		if decision != nil && decision.scope != nil {
+			fields = append(fields, "scope", decision.scope.Name)
 		}
+
+		entry.Error("Docker didn't answer", fields...)
 	}))
+
+	said := entry.With("endpoint", g.endpointOf(r, decision))
+	if decision != nil && decision.scope != nil {
+		said = said.With("scope", decision.scope.Name)
+	}
+
+	forward = forward.WithContext(context.WithValue(forward.Context(), entryKey{}, said))
 
 	switch {
 	case decision != nil && !g.listener.SocketBound():
@@ -421,7 +429,13 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	timed := &answerTimer{ResponseWriter: w, started: time.Now()}
+	timed := &answerTimer{ResponseWriter: w, started: time.Now(), begins: func() {}}
+	if decision != nil {
+		// A scope's upload is over once Docker answers. (A trusted client's may go on: Docker tells of
+		// its progress while it reads.)
+		timed.begins = body.unwanted
+	}
+
 	g.upstream.Forward(timed, forward)
 
 	if !timed.answered.IsZero() {
@@ -433,11 +447,15 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type answerTimer struct {
 	http.ResponseWriter
 	started, answered time.Time
+	// Called before its headers are written
+	begins func()
 }
 
 func (a *answerTimer) WriteHeader(code int) {
-	if a.answered.IsZero() {
+	// 100 to 199 tell of an answer to come, but for 101, which is one
+	if a.answered.IsZero() && (code >= 200 || code == http.StatusSwitchingProtocols) {
 		a.answered = time.Now()
+		a.begins()
 	}
 
 	a.ResponseWriter.WriteHeader(code)
@@ -449,11 +467,10 @@ func (a *answerTimer) Unwrap() http.ResponseWriter { return a.ResponseWriter }
 // (with why).
 type dockerFailedKey struct{}
 
-// undecided is the refusal of a request that couldn't be decided on. A client of a listener with an
-// address may not have proved a scope yet: it isn't told why, which could say what the gate has (a
-// scope file's path); the log is.
+// undecided is the refusal of a request that couldn't be decided on. A scoped listener's client isn't told
+// why, which could say what the gate has (a scope file's path, the spool's); the log is.
 func (g *Gate) undecided(err error) *refusal {
-	if g.listener.Mode == config.Scoped && !g.listener.SocketBound() {
+	if g.listener.Mode == config.Scoped {
 		r := refuse(http.StatusInternalServerError, CodeUndecided, nowhere, nothingAllowed, "the request couldn't be decided on")
 		r.logged = []any{"error", err.Error()}
 
@@ -496,7 +513,11 @@ func (g *Gate) decided(r *http.Request, entry *slog.Logger) (*http.Request, *sco
 
 		entry.Info("allowed", "endpoint", req.Endpoint.Name, "decision_ms", decisionMS(r.Context()))
 
-		// A trusted client's body goes as it came (streams included).
+		// A trusted client's body goes as it came (streams included), however long it takes
+		if body, ok := r.Body.(*arriving); ok {
+			body.forwarded()
+		}
+
 		return withoutGateHeaders(r), nil, nil
 	case config.Scoped:
 		s, err := g.scope(r)
@@ -508,8 +529,8 @@ func (g *Gate) decided(r *http.Request, entry *slog.Logger) (*http.Request, *sco
 
 		// From the instant it expires, a scope gets nothing: checked at each request, so one decided
 		// before the scan that ends its streams and closes its socket is refused too
-		if s.Expired(clock()) {
-			return nil, nil, refuse(http.StatusForbidden, CodeScopeExpired, nowhere, nothingAllowed, "scope %s expired at %s", s.Name, s.Expires().UTC().Format(time.RFC3339))
+		if refused := expired(s); refused != nil {
+			return nil, &scoped{scope: s}, refused
 		}
 
 		// One scope can't starve the others: its requests in flight, and its connections (limits.go)
@@ -519,31 +540,32 @@ func (g *Gate) decided(r *http.Request, entry *slog.Logger) (*http.Request, *sco
 
 		daemon, err := g.defaults.current(g.config)
 		if err != nil {
-			return nil, nil, err
+			return nil, &scoped{scope: s}, err
 		}
 
 		// A version Docker doesn't serve is refused before anything is checked or looked up
 		if err := daemon.serves(req.Version); err != nil {
-			return nil, nil, err
+			return nil, &scoped{scope: s}, err
 		}
 
 		if err := notAForm(r); err != nil {
-			return nil, nil, err
+			return nil, &scoped{scope: s}, err
 		}
 
 		headers, dropped, err := forwarded(r.Header, req.Endpoint.Name, upgrading(r))
 		if err != nil {
-			return nil, nil, err
+			return nil, &scoped{scope: s}, err
 		}
 
 		body, err := g.readBody(r, req.Endpoint)
 		if err != nil {
-			return nil, nil, err
+			return nil, &scoped{scope: s}, err
 		}
 
 		// A decision of the request under a policy: the listener's own, or (to ask) widened by what's
 		// approvable
-		newDecision := func(policy config.Containers, pulls config.Pulls) (*scoped, *atomic.Bool) {
+		newDecision := func(now asIsNow, policy config.Containers, pulls config.Pulls) (*scoped, *atomic.Bool) {
+			g, s, daemon := now.gate, now.scope, now.daemon
 			ctx, found := lookingUp(r.Context())
 			lookups := g.lookups.of(s.Name)
 			ctx = context.WithValue(ctx, lookupKey{}, lookups)
@@ -564,7 +586,7 @@ func (g *Gate) decided(r *http.Request, entry *slog.Logger) (*http.Request, *sco
 			return decision, found
 		}
 
-		decision, found := newDecision(g.listener.Containers, g.listener.Pulls)
+		decision, found := newDecision(asIsNow{g, s, daemon}, g.listener.Containers, g.listener.Pulls)
 
 		started := time.Now()
 		checked, err := decision.decide(body)
@@ -579,9 +601,9 @@ func (g *Gate) decided(r *http.Request, entry *slog.Logger) (*http.Request, *sco
 		if err != nil {
 			// A request that keeps within what's approvable is asked of a person (ask.go)
 			if g.asking(req.Endpoint.Name, err) {
-				widened := func() (*scoped, []byte, error) {
-					containers, pulls := g.listener.Widened()
-					d, _ := newDecision(containers, pulls)
+				widened := func(now asIsNow) (*scoped, []byte, error) {
+					containers, pulls := now.gate.listener.Widened()
+					d, _ := newDecision(now, containers, pulls)
 					checked, err := d.decide(body)
 
 					return d, checked, err
@@ -607,6 +629,15 @@ func (g *Gate) decided(r *http.Request, entry *slog.Logger) (*http.Request, *sco
 	return nil, nil, refuse(http.StatusInternalServerError, CodeUndecided, nowhere, nothingAllowed, "the listener has no mode")
 }
 
+// expired is the refusal of a scope that has expired, nil for one that hasn't.
+func expired(s *scope.Scope) *refusal {
+	if !s.Expired(clock()) {
+		return nil
+	}
+
+	return refuse(http.StatusForbidden, CodeScopeExpired, nowhere, nothingAllowed, "scope %s expired at %s", s.Name, s.Expires().UTC().Format(time.RFC3339))
+}
+
 // forwarding is the request Docker gets for an allowed decision: its checked path, query, headers and
 // body, and nothing else.
 func (g *Gate) forwarding(r *http.Request, entry *slog.Logger, decision *scoped, checked []byte, headers http.Header, dropped []string, approved ...any) *http.Request {
@@ -614,7 +645,15 @@ func (g *Gate) forwarding(r *http.Request, entry *slog.Logger, decision *scoped,
 
 	g.notForwarded(dropped)
 	if len(dropped) > 0 {
-		entry = entry.With("headers_not_forwarded", dropped)
+		named := make([]string, 0, min(len(dropped), maxHeadersNamed))
+		for _, name := range dropped[:min(len(dropped), maxHeadersNamed)] {
+			named = append(named, Shown(name, maxText))
+		}
+
+		entry = entry.With("headers_not_forwarded", named)
+		if more := len(dropped) - len(named); more > 0 {
+			entry = entry.With("headers_not_forwarded_more", more)
+		}
 	}
 
 	entry.With(decision.logged...).Info("allowed", append([]any{"endpoint", req.Endpoint.Name, "decision_ms", decisionMS(r.Context())}, approved...)...)
@@ -630,6 +669,17 @@ func (g *Gate) forwarding(r *http.Request, entry *slog.Logger, decision *scoped,
 
 	if decision.answerStream != nil {
 		out = out.WithContext(context.WithValue(out.Context(), answerStreamKey{}, decision.answerStream))
+	}
+
+	if creates[req.Endpoint.Name] {
+		out = out.WithContext(context.WithValue(out.Context(), createKey{}, create{scope: decision.scope.Name, refused: func() *refusal {
+			s := decision.scope
+			if now, err := g.scopes.Get(s.Name); err == nil {
+				s = now
+			}
+
+			return expired(s)
+		}}))
 	}
 
 	// Docker reads a request's parameters from its body too when the Content-Type says it's a
@@ -785,12 +835,11 @@ func (g *Gate) readBody(r *http.Request, e *route.Endpoint) ([]byte, error) {
 		return nil, nil
 	}
 
-	// A body to check is small; a client that trickles one keeps a connection (and a file
-	// descriptor) for as long as it likes, which is how a scope can exhaust the gate for the others
-	// (slowloris). Reading has a deadline: closing the body unblocks a stuck read. Streams, which
-	// are large or long by design, are already returned above and keep no such deadline.
-	timer := time.AfterFunc(bodyReadTimeout, func() { _ = r.Body.Close() })
-	defer timer.Stop()
+	// Streams, which are large or long by design, are returned above: each is read under a deadline of
+	// its own (newStalled).
+	if body, ok := r.Body.(*arriving); ok {
+		body.within(bodyReadTimeout.get())
+	}
 
 	limit := g.config.BodyLimit
 	if creates[e.Name] {
@@ -804,6 +853,10 @@ func (g *Gate) readBody(r *http.Request, e *route.Endpoint) ([]byte, error) {
 			return nil, refuse(http.StatusRequestEntityTooLarge, CodeBodyTooLarge, at(inBody, ""), allowAtMost(limit, "bytes"), "the request's body is larger than %d bytes", limit)
 		}
 
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return nil, refuse(http.StatusBadRequest, CodeBodyUnreadable, at(inBody, ""), nothingAllowed, "the request's body came too slowly: it wasn't all there after %v", bodyReadTimeout.get())
+		}
+
 		return nil, refuse(http.StatusBadRequest, CodeBodyUnreadable, at(inBody, ""), nothingAllowed, "the request's body couldn't be read: %v", err)
 	}
 
@@ -814,7 +867,7 @@ func (g *Gate) readBody(r *http.Request, e *route.Endpoint) ([]byte, error) {
 // only once Docker has switched protocols.
 func upgradeOnly(r *http.Request, e *route.Endpoint) error {
 	if e.Upgrade && !upgrading(r) {
-		return refuse(http.StatusBadRequest, CodeUpgradeOnly, at(inHeader, "Upgrade"), allowRequired("tcp"), "%s is a stream: it's allowed only as an HTTP upgrade", e.Name)
+		return refuse(http.StatusBadRequest, CodeUpgradeOnly, at(inHeader, "Upgrade"), allowRequired(upgradesTo(e.Name)), "%s is a stream: it's allowed only as an HTTP upgrade", e.Name)
 	}
 
 	return nil
@@ -841,10 +894,59 @@ func upgrading(r *http.Request) bool {
 // doesn't get: a proxy that adds one to every request is said once, not on each.
 func (g *Gate) notForwarded(names []string) {
 	for _, name := range names {
-		if _, seen := g.dropped.LoadOrStore(name, true); !seen {
+		name = Shown(name, maxText)
+
+		switch g.dropped.add(name) {
+		case nameNew:
 			g.log.Warn("a header scopes send isn't forwarded: Docker gets only the headers YorvoGate lists", "header", name)
+		case nameLast:
+			g.log.Warn("a header scopes send isn't forwarded: Docker gets only the headers YorvoGate lists. No other name is warned of on this listener: scopes sent too many", "header", name)
 		}
 	}
+}
+
+const (
+	// maxHeadersNamed is how many of a request's headers that aren't forwarded its log line names.
+	maxHeadersNamed = 20
+	// maxHeadersWarned is how many names of such headers a listener remembers, each warned of once: a
+	// client can invent any number.
+	maxHeadersWarned = 100
+)
+
+// droppedNames are the names of headers a listener has warned of.
+type droppedNames struct {
+	mu   sync.Mutex
+	seen map[string]bool
+}
+
+type nameSeen int
+
+const (
+	nameKnown nameSeen = iota
+	nameNew
+	// The last one there's room for
+	nameLast
+)
+
+func (d *droppedNames) add(name string) nameSeen {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.seen[name] || len(d.seen) >= maxHeadersWarned {
+		return nameKnown
+	}
+
+	if d.seen == nil {
+		d.seen = map[string]bool{}
+	}
+
+	d.seen[name] = true
+
+	if len(d.seen) == maxHeadersWarned {
+		return nameLast
+	}
+
+	return nameNew
 }
 
 // withoutGateHeaders drops YorvoGate's own headers: Docker never sees a scope's token.

@@ -28,7 +28,7 @@ const (
 	CodeLabelNotOwn  Code = "scope.label-not-own"
 	CodeImageNotOwn  Code = "scope.image-not-own"
 	CodeObjectNotOwn Code = "scope.object-not-own"
-	// One of its own containers has what the scope may not have (made outside YorvoGate)
+	// One of its own containers has what the scope may not have
 	CodeContainerHostAccess Code = "scope.container-host-access"
 
 	CodeBodyMissing     Code = "body.missing"
@@ -108,7 +108,7 @@ var Codes = map[Code]string{
 	CodeLabelNotOwn:         "The object doesn't carry the scope's owner label, or carries another scope's.",
 	CodeImageNotOwn:         "The image name isn't in the scope's image namespaces.",
 	CodeObjectNotOwn:        "What the request joins, mounts or prunes (a container, network or volume) isn't the scope's.",
-	CodeContainerHostAccess: "It runs code in, reads, writes or joins one of the scope's containers that has what the scope may not have (the host's namespaces, devices or paths, more capabilities): one made outside YorvoGate. Recreate it through YorvoGate.",
+	CodeContainerHostAccess: "It runs code in, reads, writes or joins one of the scope's containers that has what the scope may not have (the host's namespaces, devices or paths, more capabilities). Recreate it through YorvoGate.",
 
 	CodeBodyMissing:     "The endpoint takes a body, and none came.",
 	CodeBodyUnexpected:  "The endpoint takes no body, and one came.",
@@ -125,8 +125,8 @@ var Codes = map[Code]string{
 
 	CodeQueryNotAllowed: "A query parameter that isn't allowed, or that YorvoGate doesn't forward, for the endpoint.",
 	CodeQueryTwice:      "A query parameter is given more than once.",
-	CodeQueryInvalid:    "A query parameter's value isn't valid (filters that aren't JSON lists).",
-	CodeUpgradeOnly:     "A stream allowed only as an HTTP upgrade.",
+	CodeQueryInvalid:    "A query parameter's value isn't valid (filters that aren't JSON lists, or one YorvoGate doesn't list).",
+	CodeUpgradeOnly:     "A stream allowed only as an HTTP upgrade, to the protocol Docker switches to.",
 
 	CodeHostAccess: "It would reach the host: privileged, a host path, devices, published ports.",
 	CodeNamespace:  "A namespace mode that isn't allowed (the host's, or one Docker would read as the host's).",
@@ -159,7 +159,7 @@ var Codes = map[Code]string{
 	CodeLoadBusy:       "Too many image loads at once: retry (Retry-After).",
 	CodeLoadUnpacked:   "The archive decompresses to more than its bound (spool.ratio, spool.unpacked), or took too long to check.",
 	CodeLoadEntries:    "The archive has more entries than an image archive may.",
-	CodeLoadStalled:    "The archive stopped arriving.",
+	CodeLoadStalled:    "The archive stopped arriving, or arrives too slowly.",
 	CodeLoadUnreadable: "The archive couldn't be read.",
 	CodeLoadInvalid:    "The archive isn't an image archive YorvoGate reads, or holds names or blobs it may not.",
 
@@ -187,7 +187,12 @@ type adder = func(code Code, at where, allowed *Allowed, format string, args ...
 type problems []problem
 
 func (p *problems) add(code Code, at where, allowed *Allowed, format string, args ...any) {
-	*p = append(*p, problem{code: code, at: at, allowed: allowed, text: fmt.Sprintf(format, args...)})
+	*p = append(*p, problem{code: code, at: at, allowed: allowed, text: problemText(format, args...)})
+}
+
+// problemText is what a refusal says, bounded where it enters: without a login, and safe to show.
+func problemText(format string, args ...any) string {
+	return Shown(withoutLogin(fmt.Sprintf(format, args...)), maxText)
 }
 
 // refusal is the one refusal of every problem: the first's code, and the first maxProblems of them
@@ -205,7 +210,7 @@ func (p problems) refusal(status int, prefix string) *refusal {
 		reason += fmt.Sprintf("; and %d more", more)
 	}
 
-	return &refusal{status: status, code: p[0].code, reason: reason, problems: shown, total: len(p)}
+	return &refusal{status: status, code: p[0].code, reason: Shown(reason, maxReason), problems: shown, total: len(p)}
 }
 
 // refusedFields is the refusal of fields a scope may not set: each a problem, at its path (under

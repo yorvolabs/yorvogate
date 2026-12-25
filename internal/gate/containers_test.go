@@ -59,7 +59,7 @@ func set(body map[string]any, path string, value any) map[string]any {
 	return body
 }
 
-func encode(body map[string]any) string {
+func encode(body any) string {
 	b, _ := json.Marshal(body)
 
 	return string(b)
@@ -449,7 +449,7 @@ func TestItReadsImagesButNotAnotherScopes(t *testing.T) {
 }
 
 // A container runs an image the scope may read, by whatever name: never one all of whose names are
-// another's, by its ID or by as few digits of it as Docker takes, nor a nameless leftover. The name
+// another's, by its ID or by a few digits of it, nor a nameless leftover. The name
 // looked up is the one asked, whole ("alpine:3.22#x" isn't alpine:3.22).
 func TestAContainerRunsOnlyAnImageItMayRead(t *testing.T) {
 	d := startDocker(t)
@@ -463,7 +463,7 @@ func TestAContainerRunsOnlyAnImageItMayRead(t *testing.T) {
 	}
 
 	// Its own, a shared one (also tagged by another scope), by name or ID
-	for _, image := range []string{"quire-sites/jane/php-prod", "2222", "alpine:3.22", "sha256:" + strings.Repeat("1", 64), "busybox:1", "5555"} {
+	for _, image := range []string{"quire-sites/jane/php-prod", strings.Repeat("2", 12), "alpine:3.22", "sha256:" + strings.Repeat("1", 64), "busybox:1", "sha256:" + strings.Repeat("5", 12)} {
 		if status, answer := send(t, server, "POST", "/v1.56/containers/create?name=jane-php-1", encode(set(compose(), "Image", image)), asJane); status != http.StatusOK {
 			t.Errorf("%s: %d %s", image, status, answer)
 		}
@@ -516,8 +516,8 @@ func TestImageOperationsGoToTheImageChecked(t *testing.T) {
 			"quire-sites/jane/php-prod@" + jane: "quire-sites/jane/php-prod@" + jane,
 			"alpine:3.22":                       "alpine@" + alpine,
 			// By ID (or its digits): the ID alone, there's no name to keep
-			"2222": jane,
-			jane:   jane,
+			strings.Repeat("2", 12): jane,
+			jane:                    jane,
 		}
 
 		for asked, want := range creates {
@@ -541,7 +541,7 @@ func TestImageOperationsGoToTheImageChecked(t *testing.T) {
 
 		for path, want := range map[string]string{
 			"/v1.56/images/quire-sites/jane/php-prod/json":                "/v1.56/images/" + jane + "/json",
-			"/v1.56/images/2222/history":                                  "/v1.56/images/" + jane + "/history",
+			"/v1.56/images/222222222222/history":                          "/v1.56/images/" + jane + "/history",
 			"/v1.56/images/alpine:3.22/tag?repo=quire-sites/jane/x&tag=1": "/v1.56/images/" + alpine + "/tag",
 		} {
 			if status, answer := send(t, server, map[bool]string{true: "POST", false: "GET"}[strings.Contains(path, "/tag?")], path, "", asJane); status != http.StatusOK {

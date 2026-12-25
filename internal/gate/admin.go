@@ -3,9 +3,14 @@ package gate
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"runtime/metrics"
+	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -54,7 +59,9 @@ func (p *pinger) check(ctx context.Context, d *Docker) error {
 	p.busy = busy
 	p.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	// Not the caller's own time: its answer is everyone's for a second, and a caller that goes says
+	// nothing of Docker
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 
 	err := d.ping(ctx)
@@ -71,6 +78,9 @@ func (p *pinger) check(ctx context.Context, d *Docker) error {
 type Readiness struct {
 	Ready  bool              `json:"ready"`
 	Checks map[string]string `json:"checks"`
+	// What's wrong while the rest is served: it doesn't make YorvoGate not ready, which would take every
+	// scope out of service for one's fault
+	Degraded map[string]string `json:"degraded,omitempty"`
 	// The SHA-256 of the configuration in effect, so an orchestrator sees its edit took (or didn't)
 	ConfigSHA256 string `json:"config_sha256,omitempty"`
 	// The process is stopping: not ready, whatever the checks say
@@ -144,7 +154,65 @@ func (d *Defaults) Ready(ctx context.Context, live *Live, registry *scope.Regist
 	set("spool", spool)
 	set("listeners", live.unopenedWhy())
 
+	r.Degraded = live.degraded(c.Admin != nil && c.Admin.ScopeLabels)
+
 	return r
+}
+
+// degradation is what doesn't work while the rest does, as the last scan found it.
+type degradation struct {
+	// Why the state file couldn't be read or written
+	state error
+	// The scopes whose sockets couldn't be opened, by listener
+	sockets map[string][]string
+}
+
+// Scanned takes what a scan of the scope files left not working: readiness and the metrics tell it.
+func (l *Live) Scanned(state error, sockets map[string][]string) {
+	l.scanned.Store(&degradation{state, sockets})
+}
+
+func (l *Live) lastScan() degradation {
+	if d := l.scanned.Load(); d != nil {
+		return *d
+	}
+
+	return degradation{}
+}
+
+// degraded is readiness's word on it: no scope's name and no path, unless scopes may be named.
+func (l *Live) degraded(names bool) map[string]string {
+	d, out := l.lastScan(), map[string]string{}
+
+	var failed []string
+
+	for _, listener := range slices.Sorted(maps.Keys(d.sockets)) {
+		scopes := d.sockets[listener]
+		if len(scopes) == 0 {
+			continue
+		}
+
+		why := fmt.Sprintf("listener %s: %d scopes' sockets couldn't be opened", listener, len(scopes))
+		if names {
+			why += " (" + strings.Join(scopes, ", ") + ")"
+		}
+
+		failed = append(failed, why)
+	}
+
+	if len(failed) > 0 {
+		out["scope_sockets"] = strings.Join(failed, "; ") + ": the log says why"
+	}
+
+	if d.state != nil {
+		out["state_file"] = "it can't be read or written: the claims scopes hold last only until YorvoGate stops (the log says why)"
+	}
+
+	if len(out) == 0 {
+		return nil
+	}
+
+	return out
 }
 
 func join(list []string) string {
@@ -185,6 +253,16 @@ func (d *Docker) ping(ctx context.Context) error {
 type pingError struct{ status string }
 
 func (e *pingError) Error() string { return "_ping answered " + e.status }
+
+// NewAdminServer serves the admin listener. Its requests are small, and its connections are few
+// (MaxConnections): each has a bound, so clients that send nothing, or read nothing, don't lock the
+// others out for long.
+func NewAdminServer(h http.Handler, log *slog.Logger) *http.Server {
+	s := NewServer(h, log)
+	s.ReadHeaderTimeout, s.ReadTimeout, s.WriteTimeout, s.IdleTimeout = 5*time.Second, 5*time.Second, 20*time.Second, 5*time.Second
+
+	return s
+}
 
 // Admin is the admin listener's handler.
 func Admin(live *Live, m *Metrics, d *Defaults, registry *scope.Registry, spool *Spool, approvals *Approvals) http.Handler {
@@ -247,6 +325,21 @@ func processGauges(live *Live, d *Defaults, registry *scope.Registry, spool *Spo
 
 			return []sample{{"", bit(s != nil && len(s.unsafe) == 0)}}
 		}},
+		{"yorvogate_state_file_ok", "Whether the state file could be read and written at the last scan (1 without one).", func() []sample {
+			return []sample{{"", bit(live.lastScan().state == nil)}}
+		}},
+		{"yorvogate_scope_sockets_failed", "Valid scopes whose socket couldn't be opened at the last scan, on each listener with scope_sockets.", func() []sample {
+			var out []sample
+
+			failed := live.lastScan().sockets
+			for _, l := range live.Load().Config.Listeners {
+				if l.SocketBound() {
+					out = append(out, sample{labelsOf("listener", l.Name), float64(len(failed[l.Name]))})
+				}
+			}
+
+			return out
+		}},
 		{"yorvogate_spool_bytes", "Bytes the image spool holds for loads in flight, and its limit.", func() []sample {
 			if spool == nil {
 				return nil
@@ -257,7 +350,7 @@ func processGauges(live *Live, d *Defaults, registry *scope.Registry, spool *Spo
 
 			return []sample{{labelsOf("of", "used"), float64(used)}, {labelsOf("of", "limit"), float64(limit)}}
 		}},
-		{"yorvogate_spool_loads", "Image loads in flight, and how many may be.", func() []sample {
+		{"yorvogate_spool_loads", "Image loads being checked or forwarded, and how many may be at once.", func() []sample {
 			if spool == nil {
 				return nil
 			}

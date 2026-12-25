@@ -11,6 +11,7 @@ import (
 	"net/http/httputil"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/yorvolabs/yorvogate/internal/config"
@@ -20,6 +21,8 @@ import (
 // Upstream is Docker's socket, which allowed requests are forwarded to.
 type Upstream struct {
 	proxy *httputil.ReverseProxy
+	// The scopes' creates under way
+	creating *creating
 }
 
 // NewUpstream forwards to the configuration's Docker socket. Every answer advertises an API version
@@ -39,18 +42,26 @@ func NewUpstream(c *config.Config, log *slog.Logger) *Upstream {
 		DisableCompression:    true,
 	}
 
-	return &Upstream{proxy: &httputil.ReverseProxy{
+	creating := newCreating()
+
+	return &Upstream{creating: creating, proxy: &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = "http"
 			pr.Out.URL.Host = "docker"
 			pr.Out.Host = "docker"
 		},
-		Transport: transport,
+		Transport: createTransport{transport, creating},
 		// What the proxy itself says (a body cut short), as a JSON line like every other
 		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 		// A rule may change Docker's answer before the client sees it (a list or an inspection with
 		// other scopes' objects left out).
 		ModifyResponse: func(res *http.Response) error {
+			// Docker switches a stream to its own protocol, whatever was asked for. A client that asked
+			// for another can't read it: its doing, not Docker's.
+			if asked, got := res.Request.Header.Get("Upgrade"), res.Header.Get("Upgrade"); res.StatusCode == http.StatusSwitchingProtocols && !strings.EqualFold(asked, got) {
+				return refuse(http.StatusBadRequest, CodeUpgradeOnly, at(inHeader, "Upgrade"), allowRequired(got), "Docker switched the stream to %s, which the request didn't ask for", cut(got, 64))
+			}
+
 			// The API versions of the request's configuration (a reload may change them)
 			lowest, highest := configOf(res.Request.Context(), c).Versions()
 
@@ -74,7 +85,16 @@ func NewUpstream(c *config.Config, log *slog.Logger) *Upstream {
 
 			filter, streamed := res.Request.Context().Value(answerStreamKey{}).(listFilter)
 
-			if !ok && !streamed || res.StatusCode != http.StatusOK {
+			if !ok && !streamed {
+				return nil
+			}
+
+			if res.StatusCode != http.StatusOK {
+				// Docker's error goes as it is. Another success would go without the check it needs
+				if res.StatusCode < 300 {
+					return refuse(http.StatusBadGateway, CodeUndecided, nowhere, nothingAllowed, "Docker answered %d, and YorvoGate checks its answer only with 200", res.StatusCode)
+				}
+
 				return nil
 			}
 
@@ -119,7 +139,18 @@ func NewUpstream(c *config.Config, log *slog.Logger) *Upstream {
 			// An answer YorvoGate doesn't pass on (too large): refused, saying so
 			var refused *refusal
 			if errors.As(err, &refused) {
-				log.Warn("Docker's answer not passed on", "method", r.Method, "path", cut(r.URL.EscapedPath(), 256), "code", refused.code, "reason", refused.reason)
+				msg := "Docker's answer not passed on"
+				if refused.code == CodeScopeExpired {
+					msg = "not forwarded"
+				}
+
+				// As the request's other lines: its ID, its listener, its scope
+				entry, ok := r.Context().Value(entryKey{}).(*slog.Logger)
+				if !ok {
+					entry = log.With("method", r.Method, "path", loggedPath(r.URL.EscapedPath()))
+				}
+
+				entry.Warn(msg, "code", refused.code, "reason", refused.reason)
 				if refused.retryAfter > 0 {
 					w.Header().Set("Retry-After", strconv.Itoa(refused.retryAfter))
 				}
@@ -137,9 +168,8 @@ func NewUpstream(c *config.Config, log *slog.Logger) *Upstream {
 				return
 			}
 
-			log.Error("Docker didn't answer", "method", r.Method, "path", cut(r.URL.EscapedPath(), 256), "error", err)
-
-			if failed, ok := r.Context().Value(dockerFailedKey{}).(func(error)); ok {
+			// The client went, or YorvoGate ended the request (its scope revoked): Docker didn't fail
+			if failed, ok := r.Context().Value(dockerFailedKey{}).(func(error)); ok && r.Context().Err() == nil {
 				failed(err)
 			}
 
@@ -212,6 +242,9 @@ func versionAnswer(body []byte, lowest, highest route.Version) ([]byte, error) {
 
 	return encodeJSON(answer)
 }
+
+// entryKey carries, in a forwarded request's context, the log its lines go to.
+type entryKey struct{}
 
 // answerKey carries, in a forwarded request's context, the answerRule Docker's answer goes through.
 type answerKey struct{}

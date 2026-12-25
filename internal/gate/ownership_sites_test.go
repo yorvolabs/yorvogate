@@ -20,6 +20,10 @@ const (
 	aloneNet  = "5555111100000000000000000000000000000000000000000000000000000012"
 	bothCont  = "4444000000000000000000000000000000000000000000000000000000000013"
 	aloneCont = "4444111100000000000000000000000000000000000000000000000000000014"
+	onBoth    = "4444000000000000000000000000000000000000000000000000000000000015"
+	onAlone   = "4444111100000000000000000000000000000000000000000000000000000016"
+	withBoth  = "4444000000000000000000000000000000000000000000000000000000000017"
+	withAlone = "4444111100000000000000000000000000000000000000000000000000000018"
 
 	ciScope = `{"version": 1, "token_sha256": "` + "6161616161616161616161616161616161616161616161616161616161616161" + `", "owner": {"label": "example.ci.job", "value": "job-7"}, "prefixes": ["ci-"], "images": ["ci/"]}`
 )
@@ -27,10 +31,16 @@ const (
 var (
 	ofBoth  = map[string]string{"com.docker.compose.project": "jane", "example.ci.job": "job-7"}
 	ofJane  = map[string]string{"com.docker.compose.project": "jane", "example.ci.job": "job-8"}
-	bothOwn = []fakeObject{{bothCont, "jane-both-1", ofBoth}, {aloneCont, "jane-alone-1", ofJane}}
+	bothOwn = []fakeObject{{bothCont, "jane-both-1", ofBoth}, {aloneCont, "jane-alone-1", ofJane},
+		{onBoth, "jane-on-jane_both", janesOnly}, {onAlone, "jane-on-jane_alone", janesOnly},
+		{withBoth, "jane-with-jane_both", janesOnly}, {withAlone, "jane-with-jane_alone", janesOnly}}
+	janesOnly = map[string]string{"com.docker.compose.project": "jane"}
 )
 
 func init() {
+	containerNetworks[onBoth], containerNetworks[onAlone] = []string{"jane_both"}, []string{"jane_alone"}
+	containerNetworks[withBoth], containerNetworks[withAlone] = []string{"jane_default"}, []string{"jane_default"}
+	containerVolumes[withBoth], containerVolumes[withAlone] = []string{"jane_both"}, []string{"jane_alone"}
 	networks = append(networks, fakeObject{bothNet, "jane_both", ofBoth}, fakeObject{aloneNet, "jane_alone", ofJane})
 	volumes = append(volumes, fakeObject{"jane_both", "jane_both", ofBoth}, fakeObject{"jane_alone", "jane_alone", ofJane})
 }
@@ -56,6 +66,8 @@ var ownershipSites = []struct {
 
 		return encode(set(b, "NetworkingConfig.EndpointsConfig", map[string]any{object: map[string]any{}}))
 	}, status: http.StatusForbidden, refused: "the network jane_both isn't one of its own"},
+	{site: "withdrawn", name: "a container started on a network", method: "POST", path: "/v1.56/containers/jane-on-OBJECT/start", status: http.StatusForbidden, refused: "the network jane_both, which isn't one of its own"},
+	{site: "keepsVolume", name: "a container started with a volume", method: "POST", path: "/v1.56/containers/jane-with-OBJECT/start", status: http.StatusForbidden, refused: "a mount of the volume jane_both (it isn't its own)"},
 	{site: "ownNetwork", name: "a network deleted", method: "DELETE", path: "/v1.56/networks/OBJECT", status: http.StatusNotFound, refused: "network jane_both not found"},
 	{site: "network", name: "a network inspected", method: "GET", path: "/v1.56/networks/OBJECT", status: http.StatusNotFound, refused: "network jane_both not found"},
 	{site: "network", name: "a network connected", method: "POST", path: "/v1.56/networks/OBJECT/connect", body: func(string) string {
@@ -156,7 +168,7 @@ func TestOwnershipIsDecidedByOwnsAlone(t *testing.T) {
 		t.Errorf("Owns is used in %v, not in ownLabels only: decide access with OwnsAlone", got)
 	}
 
-	tested := map[string]bool{"ownList": true, "counts": true}
+	tested := map[string]bool{"ownList": true, "counts": true, "WithdrawnFrom": true}
 	for _, c := range ownershipSites {
 		tested[c.site] = true
 	}

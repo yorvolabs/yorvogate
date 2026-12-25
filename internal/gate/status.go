@@ -30,10 +30,14 @@ type scopeStatus struct {
 	FileSHA256 string `json:"file_sha256,omitempty"`
 	State      string `json:"state"`
 	Reason     string `json:"reason,omitempty"`
+	// When it's loaded and its socket couldn't be opened: why
+	SocketError string `json:"socket_error,omitempty"`
 	// Set when the request waited: whether what it waited for came
 	Matched *bool `json:"matched,omitempty"`
 	// When it's loaded: the names under its prefixes another owner's objects have (taken.go)
 	Taken []Taken `json:"taken,omitempty"`
+	// When it's loaded: its containers with what it may not have now
+	Withdrawn []Withdrawn `json:"withdrawn,omitempty"`
 	// When it's loaded and expires
 	Expiry *expiryStatus `json:"expiry,omitempty"`
 }
@@ -44,7 +48,7 @@ type expiryStatus struct {
 	At       string `json:"at"`
 	OnExpiry string `json:"on_expiry"`
 	Phase    string `json:"phase"`
-	// What a removal's last pass left, while it's removing or retrying
+	// What a removal's last pass left, while it's removing or retrying, once a pass has ended
 	Left *int `json:"left,omitempty"`
 }
 
@@ -55,10 +59,11 @@ type expiryStatus struct {
 //
 // tells whether a scope is in effect on a scoped listener, from the snapshot whose sockets are open
 // too. sha256 waits (statusWait at most) until that listener's scope file is the one with that
-// SHA-256, absent until it has none; a wait that ends without it answers 408 and "matched": false.
+// SHA-256 (and its socket, on a listener that has them, is open), absent until it has none; a wait that ends
+// without it answers 408 and "matched": false.
 func (g *Gate) own(w http.ResponseWriter, r *http.Request, entry *slog.Logger) {
 	if g.listener.Mode != config.Trusted {
-		entry.Warn("refused", "status", http.StatusForbidden, "code", CodeListenerDenies, "reason", "YorvoGate's own endpoints", "decision_ms", decisionMS(r.Context()))
+		g.logRefused(entry, r, "", CodeListenerDenies, "status", http.StatusForbidden, "code", CodeListenerDenies, "reason", "YorvoGate's own endpoints", "decision_ms", decisionMS(r.Context()))
 		answerRefusal(w, refuse(http.StatusForbidden, CodeListenerDenies, nowhere, nothingAllowed, "YorvoGate's own endpoints are a trusted listener's only"))
 
 		return
@@ -114,7 +119,9 @@ func (g *Gate) own(w http.ResponseWriter, r *http.Request, entry *slog.Logger) {
 	matches := func(s scope.Status) bool {
 		switch {
 		case absent && s.State != "unknown",
-			want != "" && s.FileSHA256 != want:
+			want != "" && s.FileSHA256 != want,
+			// In effect, but nothing can connect: tried again at each scan
+			s.SocketError != "":
 			return false
 		case phase != "":
 			now, _ := g.phaseOf(s)
@@ -176,7 +183,7 @@ func (g *Gate) own(w http.ResponseWriter, r *http.Request, entry *slog.Logger) {
 	// A loaded scope's taken names, as Docker has them now: listing them fails closed, as an answer
 	// without them would say there are none.
 	if status.State == "loaded" {
-		taken, err := g.taken(r.Context(), listener, m[1])
+		taken, withdrawn, err := g.taken(r.Context(), listener, m[1])
 		if err != nil {
 			entry.Error("scope status", "scope", m[1], "error", err.Error())
 			answer(w, http.StatusBadGateway, "the scope's taken names couldn't be listed: "+err.Error())
@@ -184,10 +191,10 @@ func (g *Gate) own(w http.ResponseWriter, r *http.Request, entry *slog.Logger) {
 			return
 		}
 
-		answered.Taken = taken
+		answered.Taken, answered.Withdrawn = taken, withdrawn
 	}
 
-	entry.Info("scope status", "scope", m[1], "state", status.State, "status", code, "taken", len(answered.Taken))
+	entry.Info("scope status", "scope", m[1], "state", status.State, "status", code, "taken", len(answered.Taken), "withdrawn", len(answered.Withdrawn))
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(answered)
@@ -196,12 +203,12 @@ func (g *Gate) own(w http.ResponseWriter, r *http.Request, entry *slog.Logger) {
 func (g *Gate) answerOf(s scope.Status, matched *bool) scopeStatus {
 	answer := scopeStatus{
 		Version: 1, Generation: s.Generation, Listener: s.Listener, Scope: s.Scope,
-		FileSHA256: s.FileSHA256, State: s.State, Reason: s.Reason, Matched: matched,
+		FileSHA256: s.FileSHA256, State: s.State, Reason: s.Reason, SocketError: s.SocketError, Matched: matched,
 	}
 
 	if phase, left := g.phaseOf(s); phase != "" {
 		answer.Expiry = &expiryStatus{At: s.Expires.UTC().Format(time.RFC3339), OnExpiry: s.OnExpiry, Phase: phase}
-		if phase == "removing" || phase == "retrying" {
+		if (phase == "removing" || phase == "retrying") && left != notCounted {
 			answer.Expiry.Left = &left
 		}
 	}
@@ -231,14 +238,21 @@ func (g *Gate) phaseOf(s scope.Status) (string, int) {
 	return "active", 0
 }
 
-// taken lists a loaded scope's taken names on a listener.
-func (g *Gate) taken(ctx context.Context, listener, name string) ([]Taken, error) {
+// taken lists a loaded scope's taken names on a listener, and its containers with what was withdrawn.
+func (g *Gate) taken(ctx context.Context, listener, name string) ([]Taken, []Withdrawn, error) {
 	s, err := g.registry.Store(listener).Get(name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	lowest, _ := g.config.Versions()
 
-	return TakenFrom(ctx, g.docker, lowest.String(), s)
+	taken, err := TakenFrom(ctx, g.docker, lowest.String(), s)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	withdrawn, err := WithdrawnFrom(ctx, g.docker, lowest.String(), s)
+
+	return taken, withdrawn, err
 }

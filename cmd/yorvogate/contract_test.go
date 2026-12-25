@@ -1,13 +1,13 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -27,27 +27,24 @@ import (
 
 const contract = "../../test/contract/1.0/"
 
-// contractLines are a contract file's, without comments and blank lines, each split into fields.
+// contractLines are a contract file's in every release's folder, without comments and blank lines, each
+// split into fields.
 func contractLines(t *testing.T, name string) [][]string {
 	t.Helper()
 
-	f, err := os.Open(contract + name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-
 	var rows [][]string
 
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		if line := strings.TrimSpace(scanner.Text()); line != "" && !strings.HasPrefix(line, "#") {
-			rows = append(rows, strings.Fields(line))
+	for _, file := range everyRelease(t, name) {
+		content, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
 
-	if err := scanner.Err(); err != nil {
-		t.Fatal(err)
+		for line := range strings.Lines(string(content)) {
+			if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
+				rows = append(rows, strings.Fields(line))
+			}
+		}
 	}
 
 	return rows
@@ -88,8 +85,13 @@ func TestThe10CommandLineStays(t *testing.T) {
 		switch row[0] {
 		case "command":
 			// A command that's known isn't a usage error: whatever it then does, its exit isn't 2
-			if code, errs := cli(row[1], "--config", filepath.Join(dir, "none.yaml")); code == 2 {
-				t.Errorf("command %s: %d %q", row[1], code, errs)
+			args := map[string][]string{"version": {"version"}, "approvals": {"approvals", "list", "--config", filepath.Join(dir, "none.yaml")}}[row[1]]
+			if args == nil {
+				args = []string{row[1], "--config", filepath.Join(dir, "none.yaml")}
+			}
+
+			if code, errs := cli(args...); code == 2 {
+				t.Errorf("%q: %d %q", args, code, errs)
 			}
 		case "subcommand":
 			args := []string{row[1], "--config", configFile, row[2]}
@@ -123,7 +125,7 @@ func TestThe10CommandLineStays(t *testing.T) {
 			}
 
 			// Both spellings, on the command that reads it: version --json, check -config
-			arg := map[string][]string{"json": {"version"}, "config": {"check"}, "docker": {"version"}, "by": {"version"}}[row[1]]
+			arg := map[string][]string{"json": {"version"}, "config": {"check"}, "docker": {"check"}, "by": {"approvals", "approve", "aaaabbbbccccddddeeeeffffgg"}}[row[1]]
 			for _, dash := range []string{"-", "--"} {
 				with := append(append([]string(nil), arg...), dash+row[1])
 				if kind != "bool" {
@@ -132,6 +134,12 @@ func TestThe10CommandLineStays(t *testing.T) {
 
 				if code, errs := cli(with...); code == 2 {
 					t.Errorf("%q: a usage error (%s)", with, errs)
+				}
+			}
+		case "takes":
+			for _, f := range row[2:] {
+				if !slices.Contains(commandFlags[row[1]], f) {
+					t.Errorf("%s no longer takes --%s", row[1], f)
 				}
 			}
 		case "exit":
@@ -143,7 +151,8 @@ func TestThe10CommandLineStays(t *testing.T) {
 			case "1":
 				code, _ = cli("check", "--config", filepath.Join(dir, "none.yaml"))
 			case "2":
-				for _, args := range [][]string{{}, {"rollback"}, {"version", "--no-such-flag"}} {
+				for _, args := range [][]string{{}, {"rollback"}, {"version", "--no-such-flag"}, {"check", "--json"}, {"check", configFile},
+					{"approvals"}, {"approvals", "revoke", "x"}, {"approvals", "show"}} {
 					if c, _ := cli(args...); c != 2 {
 						t.Errorf("%q: exit %d, 1.0's usage error is 2", args, c)
 					}
@@ -293,6 +302,25 @@ func grows(at string, was, now map[string]any, input bool) []string {
 
 	for _, k := range []string{"items", "additionalProperties", "then", "else"} {
 		sub(k, was[k], now[k])
+
+		// Where 1.0 had none, or true, anything was taken
+		if _, had := was[k].(map[string]any); input && !had {
+			if schema, has := now[k].(map[string]any); has && len(schema) > 0 {
+				fail("%s added, where 1.0 took anything", k)
+			}
+		}
+	}
+
+	// A property an open object took under any value, now held to a schema
+	if input && was["additionalProperties"] != false {
+		a, _ := was["properties"].(map[string]any)
+		b, _ := now["properties"].(map[string]any)
+
+		for name, schema := range b {
+			if held, _ := schema.(map[string]any); a[name] == nil && slices.ContainsFunc(slices.Collect(maps.Keys(held)), func(k string) bool { return !slices.Contains(annotations, k) }) {
+				fail("property %s held to a schema, where 1.0 took anything", name)
+			}
+		}
 	}
 
 	for _, k := range []string{"anyOf", "oneOf", "allOf"} {
@@ -311,6 +339,32 @@ func grows(at string, was, now map[string]any, input bool) []string {
 	}
 
 	return problems
+}
+
+// grows sees an input's schema take less by a constraint where 1.0 had none, and lets it take more.
+func TestGrowsSeesAnInputTighten(t *testing.T) {
+	type m = map[string]any
+
+	for name, c := range map[string]struct {
+		was, now m
+		fails    bool
+	}{
+		"a pattern added":                   {m{"type": "string"}, m{"type": "string", "pattern": "^a"}, true},
+		"items added to an open list":       {m{"type": "array"}, m{"type": "array", "items": m{"type": "string"}}, true},
+		"additionalProperties' schema":      {m{"type": "object"}, m{"type": "object", "additionalProperties": m{"type": "integer"}}, true},
+		"additionalProperties not true":     {m{"type": "object", "additionalProperties": true}, m{"type": "object", "additionalProperties": m{"type": "integer"}}, true},
+		"then added beside an if":           {m{"if": m{}}, m{"if": m{}, "then": m{"required": []any{"x"}}}, true},
+		"else added beside an if":           {m{"if": m{}}, m{"if": m{}, "else": m{"required": []any{"x"}}}, true},
+		"a property an open object took":    {m{"type": "object"}, m{"type": "object", "properties": m{"a": m{"type": "integer"}}}, true},
+		"a property a closed one refused":   {m{"additionalProperties": false}, m{"additionalProperties": false, "properties": m{"a": m{"type": "integer"}}}, false},
+		"a property of any value":           {m{"type": "object"}, m{"type": "object", "properties": m{"a": m{"description": "x"}}}, false},
+		"items that take anything":          {m{"type": "array"}, m{"type": "array", "items": m{}}, false},
+		"items and additionalProperties go": {m{"items": m{"type": "string"}}, m{}, true},
+	} {
+		if got := grows("", c.was, c.now, true); (len(got) > 0) != c.fails {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
 }
 
 // Every schema 1.0 published takes, in its current form, what 1.0's took.
@@ -340,6 +394,21 @@ func TestThe10SchemasOnlyGrow(t *testing.T) {
 
 		for _, problem := range grows("", read(path), read("../../schemas/"+name), input) {
 			t.Errorf("%s %s", name, problem)
+		}
+	}
+
+	// What a later release added to them, by the schemas it published
+	later, err := filepath.Glob("../../test/contract/[0-9]*.[0-9]*.[0-9]*/schemas/*.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range later {
+		name := filepath.Base(path)
+		input := name == "yorvogate-config.v1.schema.json" || name == "yorvogate-scope.v1.schema.json"
+
+		for _, problem := range grows("", read(path), read("../../schemas/"+name), input) {
+			t.Errorf("%s %s", path, problem)
 		}
 	}
 }

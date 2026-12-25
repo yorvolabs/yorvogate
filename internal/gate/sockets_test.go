@@ -71,7 +71,7 @@ func boundGateWith(t *testing.T, d *docker, group, more string) (*Sockets, strin
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 
-		if s.Shutdown(ctx); ctx.Err() != nil {
+		if s.Drain(ctx, "shutdown"); ctx.Err() != nil {
 			t.Error("the shutdown waited 10 s for requests, with none left")
 		}
 	})

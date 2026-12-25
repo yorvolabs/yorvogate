@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"net/netip"
 	"path"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -16,7 +16,6 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
-	"github.com/yorvolabs/yorvogate/internal/scope"
 )
 
 var noNewPrivileges = []string{"no-new-privileges", "no-new-privileges:true", "no-new-privileges=true"}
@@ -28,14 +27,62 @@ func decode(body []byte, into any) error {
 	decoder.DisallowUnknownFields()
 
 	if err := decoder.Decode(into); err != nil {
-		return refuse(http.StatusBadRequest, CodeBodyInvalid, at(inBody, ""), nothingAllowed, "the body isn't one this endpoint takes: %v", err)
+		return refuse(http.StatusBadRequest, CodeBodyInvalid, at(inBody, ""), nothingAllowed, "the body isn't one this endpoint takes: %s", unreadable(err))
 	}
 
 	if decoder.More() {
 		return refuse(http.StatusBadRequest, CodeBodyInvalid, at(inBody, ""), nothingAllowed, "the body has more than one value")
 	}
 
+	// A null in a list of objects is none of them: a check that skips it would forward it, and Docker
+	// may not expect it.
+	if path := nullIn(reflect.ValueOf(into), ""); path != "" {
+		return refuse(http.StatusBadRequest, CodeBodyInvalid, at(inBody, path), nothingAllowed, "the body isn't one this endpoint takes: %s is null", path)
+	}
+
 	return nil
+}
+
+// nullIn is where a body has a null in a list of pointers ("HostConfig.Ulimits[0]"), or "". A null in a
+// map of pointers has a meaning, which its rule reads (TestEveryNullInABodyIsDecidedOn).
+func nullIn(v reflect.Value, path string) string {
+	switch v.Kind() {
+	case reflect.Pointer:
+		if !v.IsNil() {
+			return nullIn(v.Elem(), path)
+		}
+	case reflect.Slice:
+		for i := range v.Len() {
+			if e := v.Index(i); e.Kind() == reflect.Pointer && e.IsNil() {
+				return index(path, i)
+			} else if found := nullIn(e, index(path, i)); found != "" {
+				return found
+			}
+		}
+	case reflect.Map:
+		for _, k := range v.MapKeys() {
+			if found := nullIn(v.MapIndex(k), key(path, fmt.Sprint(k))); found != "" {
+				return found
+			}
+		}
+	case reflect.Struct:
+		if slices.Contains(leaves, v.Type()) {
+			return ""
+		}
+
+		for _, f := range exported(v.Type()) {
+			at := path
+			if !f.Anonymous {
+				at = strings.TrimPrefix(path+"."+apiName(f), ".")
+			}
+
+			if found := nullIn(v.FieldByIndex(f.Index), at); found != "" {
+				return found
+			}
+		}
+	}
+
+	return ""
 }
 
 // createContainer checks a container's configuration, and returns the body Docker gets: the
@@ -174,13 +221,15 @@ func (s *scoped) logOptions(c container.LogConfig, add adder) {
 		case option == "max-buffer-size":
 			size, err := units.RAMInBytes(value)
 			if err != nil || size > s.policy.LogBuffer() {
-				add(CodeLogging, field, allowAtMost(s.policy.LogBuffer(), "bytes"), "the log option max-buffer-size %q isn't allowed (at most %d bytes: the buffer is in Docker's own memory)", value, s.policy.LogBuffer())
+				add(CodeLogging, field, allowAtMost(s.policy.LogBuffer(), "bytes"), "the log option max-buffer-size isn't a size of at most %d bytes (the buffer is in Docker's own memory)", s.policy.LogBuffer())
 			}
 		case slices.Contains(commonLogOptions, option), slices.Contains(ownLogOptions[driver], option):
 		case driver == "json-file" || driver == "local":
 			add(CodeLogging, field, allowUnset(), "the log option %s isn't one of the %s driver's", option, driver)
 		case !slices.Contains(s.policy.LogOptions[option], value):
-			add(CodeLogging, field, allowOneOf(s.policy.LogOptions[option]), "the log option %s=%q isn't one the listener allows for the %s driver", option, value, driver)
+			// Neither value is written: a driver's option may be a secret (splunk-token), the client's, or
+			// the listener's own, which a scope isn't told
+			add(CodeLogging, field, nothingAllowed, "the log option %s doesn't have a value the listener allows for the %s driver", option, driver)
 		}
 	}
 }
@@ -358,9 +407,14 @@ func (s *scoped) host(h *container.HostConfig, add adder) {
 			add(CodeHostAccess, at(inBody, index("HostConfig.Binds", i)), allowOwn(nil), "Binds %q: %v", b, err)
 		}
 
-		if m, ok := asMount(b, h.Tmpfs); ok && !exists {
+		m, ok := asMount(b, h.Tmpfs)
+
+		switch {
+		case ok && !exists:
 			made = append(made, m)
-		} else {
+		case err == nil && !exists && relabels(b):
+			add(CodeMount, at(inBody, index("HostConfig.Binds", i)), nothingAllowed, "Binds %q: the volume %q doesn't exist, and Docker would create it with no owner's label: create it first (docker volume create), or leave out z and Z", b, source)
+		default:
 			kept = append(kept, b)
 		}
 	}
@@ -370,6 +424,13 @@ func (s *scoped) host(h *container.HostConfig, add adder) {
 	}
 
 	h.Binds, h.Mounts = kept, append(h.Mounts, made...)
+}
+
+// relabels tells whether a bind asks for an SELinux label (z or Z), which a mount has no place for.
+func relabels(bind string) bool {
+	parts := strings.Split(bind, ":")
+
+	return len(parts) == 3 && slices.ContainsFunc(strings.Split(parts[2], ","), func(mode string) bool { return mode == "z" || mode == "Z" })
 }
 
 // asMount is a named volume's bind ("name:/path" or "name:/path:mode") as a mount, read as Docker
@@ -585,6 +646,15 @@ func (s *scoped) networking(pinned *container.NetworkMode, nc *network.Networkin
 			*pinned = container.NetworkMode("container:" + string(c.ID))
 		}
 
+		if c != nil {
+			// What the one it joins was given may have been withdrawn since
+			if found, err := s.withdrawn(c); err != nil {
+				add(CodeNetwork, modeField, nothingAllowed, "the networks of container %s couldn't be checked: %v", other, err)
+			} else if len(found) > 0 {
+				add(CodeNetwork, modeField, nothingAllowed, "the container %s whose network it joins has what scope %s may not have now: %s: recreate it", other, s.scope.Name, strings.Join(found, "; "))
+			}
+		}
+
 		switch {
 		case c == nil:
 		case s.egressFree():
@@ -627,9 +697,17 @@ func (s *scoped) joinable() *Allowed {
 // endpoint checks a network a container joins, named at named, with its settings (at base in the
 // body).
 func (s *scoped) endpoint(name string, e *network.EndpointSettings, named where, base string, add adder) {
+	n, err := s.namedNetwork(name)
+
 	if shared, ok := s.scope.Networks[name]; ok {
-		if s.egressFree() {
-			s.internal(name, named, add)
+		switch {
+		case err != nil:
+			add(CodeNetwork, named, nothingAllowed, "the network %s couldn't be checked: %v", name, err)
+		case n != nil && s.scope.OwnedByAnother(n.Labels):
+			// The scope file names it, and it's another scope's own: a mistake in one of their files
+			add(CodeObjectNotOwn, named, s.joinable(), "the network %s isn't one of its own, nor a shared one it may join", name)
+		case s.egressFree() && (n == nil || !n.Internal):
+			add(CodeEgress, named, nothingAllowed, "the network %s isn't internal (egress: none)", name)
 		}
 
 		if e == nil {
@@ -640,51 +718,27 @@ func (s *scoped) endpoint(name string, e *network.EndpointSettings, named where,
 			add(CodeFieldNotAllowed, at(inBody, base+f), allowUnset(), "on the shared network %s, %s isn't allowed", name, f)
 		}
 
-		// As Docker's DNS keeps it: "WEB" is the scope's "web", "web." another name
-		for i, a := range e.Aliases {
-			field := at(inBody, index(base+"Aliases", i))
-
-			alias, ok := scope.NormaliseAlias(a)
-			if !ok {
-				add(CodeNetwork, field, allowOneOf(shared.Aliases), "the alias %q on the shared network %s isn't a name as Docker's DNS keeps it (ASCII, no trailing dot)", a, name)
-
-				continue
-			}
-
-			if !slices.Contains(shared.Aliases, alias) {
-				add(CodeNetwork, field, allowOneOf(shared.Aliases), "the alias %q on the shared network %s isn't one of its own", a, name)
-			}
-		}
-
 		for _, f := range unset(e.IPAMConfig, endpointIPAMShared) {
 			add(CodeFieldNotAllowed, at(inBody, base+"IPAMConfig."+f), allowUnset(), "on the shared network %s, IPAMConfig.%s isn't allowed", name, f)
 		}
 
-		if c := e.IPAMConfig; c != nil {
-			for i, ip := range append([]netip.Addr{c.IPv4Address, c.IPv6Address}, c.LinkLocalIPs...) {
-				field := [...]string{"IPv4Address", "IPv6Address"}[min(i, 1)]
-				if i >= 2 {
-					field = index("LinkLocalIPs", i-2)
-				}
-
-				if ip.IsValid() && !slices.Contains(shared.Addresses, ip.String()) {
-					add(CodeNetwork, at(inBody, base+"IPAMConfig."+field), allowOneOf(shared.Addresses), "the address %s on the shared network %s isn't one of its own", ip, name)
-				}
-			}
+		for _, f := range onShared(name, shared, attachment{aliases: e.Aliases, addresses: requested(e.IPAMConfig)}) {
+			add(CodeNetwork, at(inBody, base+f.field), allowOneOf(f.may), "%s", f.text)
 		}
 
 		return
 	}
 
-	n, err := s.docker.Network(s.ctx, s.version, name)
 	if err != nil {
 		add(CodeNetwork, named, nothingAllowed, "the network %s couldn't be checked: %v", name, err)
 
 		return
 	}
 
-	if n == nil || !s.scope.OwnsAlone(n.Labels) {
-		add(CodeObjectNotOwn, named, s.joinable(), "the network %s isn't one of its own, nor a shared one it may join", name)
+	// Docker keeps the network's name until the container starts: one another scope's prefix covers may be
+	// that scope's by then
+	if n == nil || !s.scope.OwnsAlone(n.Labels) || s.scope.NamesAnothers(n.Name) {
+		add(CodeObjectNotOwn, named, s.joinable(), "the network %s isn't one of its own, nor a shared one it may join%s", name, tooShort(name))
 
 		return
 	}

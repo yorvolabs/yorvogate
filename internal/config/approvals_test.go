@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -280,5 +281,40 @@ func TestTheWebhookIsntPolicy(t *testing.T) {
 		return c.Listeners[0].PolicyDigest()
 	}() {
 		t.Error("the hold isn't policy")
+	}
+}
+
+// Who may approve: the users listed, or root alone. A TCP admin listener's connections have none.
+func TestApproverUIDs(t *testing.T) {
+	with := func(admin string) (*Config, error) {
+		return Parse([]byte(strings.Replace(asking("    approvable: {capabilities: [NET_ADMIN]}\n"), `admin.sock"}`, `admin.sock"`+admin+"}", 1)))
+	}
+
+	for admin, may := range map[string][]uint32{"": {0}, ", approver_uids: []": {0}, ", approver_uids: [1000, 1002]": {1000, 1002}, ", approver_uids: [0]": {0}} {
+		c, err := with(admin)
+		if err != nil {
+			t.Fatalf("%q: %v", admin, err)
+		}
+
+		for _, uid := range []uint32{0, 1000, 1001, 1002, 4294967295} {
+			if got := c.Admin.Approves(uid); got != slices.Contains(may, uid) {
+				t.Errorf("%q: user %d: %v", admin, uid, got)
+			}
+		}
+	}
+
+	for _, admin := range []string{", approver_uids: [-1]", ", approver_uids: [4294967296]", ", approver_uids: [ana]"} {
+		if _, err := with(admin); err == nil {
+			t.Errorf("%q was taken", admin)
+		}
+	}
+
+	if (*Admin)(nil).Approves(0) {
+		t.Error("no admin listener, and someone may approve")
+	}
+
+	tcp := strings.Replace(reloadBase, "admin: {address: 'unix:///run/yorvogate/admin.sock'}", "admin: {address: 'tcp://127.0.0.1:9100', approver_uids: [1000]}", 1)
+	if _, err := Parse([]byte(tcp)); err == nil || !strings.Contains(err.Error(), "admin.approver_uids: for a unix socket only") {
+		t.Errorf("TCP: %v", err)
 	}
 }

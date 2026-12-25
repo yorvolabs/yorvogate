@@ -149,6 +149,18 @@ func (s *scoped) effects(base *scoped, forwarded []byte) (Effects, error) {
 
 	e.Summary = summary(s.scope.Name, s.req.Endpoint.Name, e)
 
+	// A person is asked only about what they'd read as it is
+	c := e.Context
+	for _, name := range append([]string{c.Container, c.Image, c.Registry, c.Platform}, c.Networks...) {
+		if !plain(name) {
+			return e, fmt.Errorf("%s: a name in it doesn't show as it is", s.req.Endpoint.Name)
+		}
+	}
+
+	if Shown(e.Summary, maxText) != e.Summary {
+		return e, fmt.Errorf("%s: what it does is too long to show", s.req.Endpoint.Name)
+	}
+
 	return e, nil
 }
 

@@ -24,8 +24,8 @@ func newImageListReader(ctx context.Context, r io.Reader, large *largeSlot) *lis
 	return newListReader(ctx, r, "image", maxImage, leftOut, large)
 }
 
-// imagesFrom filters an image list's answer as it's read: an image is listed with the names the scope
-// may see, and not at all when it has none (another scope's, or a nameless leftover).
+// imagesFrom filters an image list's answer as it's read: an image is listed with what's its own
+// (imageListReply) and the names the scope may see, and not at all when it has none (another scope's, or a nameless leftover).
 func (s *scoped) imagesFrom(ctx context.Context, r io.Reader, w io.Writer) error {
 	l := newImageListReader(ctx, r, s.large)
 	defer func() { s.imagesLeftOut(l.left) }()
@@ -43,7 +43,7 @@ func (s *scoped) imagesFrom(ctx context.Context, r io.Reader, w io.Writer) error
 			return nil, nil
 		}
 
-		if err := s.filterNames(img, "RepoTags", "RepoDigests"); err != nil {
+		if err := imageListReply.filter(s, img); err != nil {
 			return nil, err
 		}
 

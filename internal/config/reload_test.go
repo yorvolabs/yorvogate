@@ -87,6 +87,7 @@ func TestAReloadChangesPoliciesAndTrustedListeners(t *testing.T) {
 		{"a trusted listener's address", "tcp://127.0.0.1:2375", "tcp://127.0.0.1:2385", Reload{Moved: []string{"ops"}}, ""},
 		{"a trusted listener's socket group", "o.sock', mode", "o.sock', socket_group: '2001', mode", Reload{Moved: []string{"orchestrator"}}, ""},
 		{"admin's scope labels", "admin.sock'}", "admin.sock', scope_labels: true}", Reload{}, ""},
+		{"who may approve", "admin.sock'}", "admin.sock', approver_uids: [1000]}", Reload{}, ""},
 		{"a scoped listener's limits", "scopes: /etc/yorvogate/sites}", "scopes: /etc/yorvogate/sites, limits: {connections: 8, requests: 16}}", Reload{Changed: []string{"sites"}}, ""},
 		{"the process's connections", "state_file:", "limits: {connections: 1024}\nstate_file:", Reload{}, "limits can't change"},
 

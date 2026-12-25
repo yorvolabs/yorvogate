@@ -1,0 +1,6 @@
+{
+	"version": 1,
+	"token_sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+	"owner": {"label": "com.docker.compose.project", "value": "jane-shop"},
+	"prefixes": ["jane-shop-", "jane-shop_"]
+}

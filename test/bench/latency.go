@@ -60,7 +60,7 @@ func latency(o options, d *http.Client, tmp string, loadImages func() error) ([]
 	paths := []path{
 		{name: "direct", client: d, dial: func() (net.Conn, error) { return net.Dial("unix", o.docker) }, owner: "s" + name},
 		{name: "socket", client: unixClient(filepath.Join(g.dir, "sockets", name+".sock")), dial: func() (net.Conn, error) { return net.Dial("unix", filepath.Join(g.dir, "sockets", name+".sock")) }, owner: "s" + name},
-		{name: "token", client: tokenClient(g.tcp, name), dial: func() (net.Conn, error) { return net.Dial("tcp", g.tcp) }, header: "X-YorvoGate-Scope: " + name + "\r\nX-YorvoGate-Token: " + tokenOf(name) + "\r\n", owner: "t" + name},
+		{name: "token", client: tokenClient(g.tcp, "t"+name), dial: func() (net.Conn, error) { return net.Dial("tcp", g.tcp) }, header: "X-YorvoGate-Scope: t" + name + "\r\nX-YorvoGate-Token: " + tokenOf("t"+name) + "\r\n", owner: "t" + name},
 	}
 
 	// The direct path acts on the socket scope's objects, under names of its own

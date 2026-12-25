@@ -2,10 +2,8 @@ package gate
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 )
 
 // A refusal says, besides Docker's message and its code, each of its problems: where in the request
@@ -127,20 +125,6 @@ func anys[T ~string](values []T) []any {
 	return out
 }
 
-// text is what's allowed, as a message says it after "allowed: ".
-func (a *Allowed) text() string {
-	if a == nil {
-		return ""
-	}
-
-	values := make([]string, len(a.Values))
-	for i, v := range a.Values {
-		values[i] = fmt.Sprint(v)
-	}
-
-	return strings.Join(values, ", ")
-}
-
 // refusalBody is a refusal's answer: Docker's error format (message), and what a program reads.
 type refusalBody struct {
 	Message   string        `json:"message"`
@@ -178,7 +162,7 @@ func answerRefusal(w http.ResponseWriter, r *refusal) {
 	body := refusalBody{Message: "yorvogate: " + r.reason, Code: r.code, Version: RefusalVersion, Truncated: r.total > len(r.problems), Approval: r.approval}
 
 	for _, p := range r.problems {
-		body.Problems = append(body.Problems, problemBody{Code: p.code, In: p.at.in, Field: p.at.field, Allowed: p.allowed, Message: p.text, RetryAfter: r.retryAfter})
+		body.Problems = append(body.Problems, problemBody{Code: p.code, In: p.at.in, Field: Shown(p.at.field, maxField), Allowed: p.allowed, Message: p.text, RetryAfter: r.retryAfter})
 	}
 
 	encoded, _ := json.Marshal(body)

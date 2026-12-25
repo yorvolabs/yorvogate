@@ -62,7 +62,7 @@ func askingConfig(t testing.TB, d *docker, approvable, approvals string) *config
 version: 1
 upstream: unix://` + d.socket + `
 spool: {dir: ` + t.TempDir() + `}
-admin: {address: "unix://` + filepath.Join(t.TempDir(), "admin.sock") + `"}
+admin: {address: "unix://` + filepath.Join(t.TempDir(), "admin.sock") + `", approver_uids: [1000]}
 listeners:` + listener("ask", "2390") + listener("ask2", "2391") + "\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -87,6 +87,9 @@ func askingGate(t testing.TB, d *docker, c *config.Config, listener string, a *A
 	if err := registry.Reload(); err != nil {
 		t.Fatal(err)
 	}
+
+	a.Retain(c)
+	a.RetainScopes(registry)
 
 	for _, l := range c.Listeners {
 		if l.Name == listener {
@@ -333,9 +336,9 @@ func TestAnApprovalIsForItsRequestOnly(t *testing.T) {
 func TestRequestKeysDontCollide(t *testing.T) {
 	secret := NewApprovals().secret
 
-	fields := []string{"ask", "policy", "jane", "POST", "container.create", "/v1.56/containers/create", "name=jane-php-1"}
+	fields := []string{"ask", "policy", "jane", "file", "POST", "container.create", "/v1.56/containers/create", "name=jane-php-1"}
 	key := func(f []string, body string) string {
-		return requestKey(secret, f[0], f[1], f[2], f[3], f[4], f[5], f[6], []byte(body))
+		return requestKey(secret, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], []byte(body))
 	}
 
 	base := key(fields, "{}")
@@ -367,7 +370,7 @@ func TestRequestKeysDontCollide(t *testing.T) {
 	}
 
 	split := slices.Clone(fields)
-	split[6] += "{"
+	split[7] += "{"
 
 	if key(split, "}") == key(fields, "{}") {
 		t.Error("the query and the body: a splitting collides")
@@ -566,6 +569,48 @@ func TestAHeldRequestIsDecidedAgain(t *testing.T) {
 	got := refusalOf(t, <-done)
 	if got.Code != CodeApprovalPending || got.Approval == nil || got.Approval.ID == id || d.count() != before {
 		t.Errorf("changed while held: %+v (%d forwarded)", got, d.count()-before)
+	}
+}
+
+// Docker's default runtime changes while a request waits, to another the listener allows: what was
+// approved named the first, so it isn't run, but asked again with the one in effect.
+func TestAHeldRequestTakesDockersDefaultsNow(t *testing.T) {
+	d := startDocker(t)
+	a := NewApprovals()
+	c := askingConfig(t, d, widely, `{hold: 1s}`)
+
+	for i := range c.Listeners {
+		c.Listeners[i].Containers.Runtimes = []string{"runsc"}
+	}
+
+	server, _ := askingGate(t, d, c, "ask", a)
+	body := encode(withNetAdmin())
+	before := d.count()
+	done := make(chan string, 1)
+
+	go func() {
+		_, answer := send(t, server, "POST", createJane, body, asJane)
+		done <- answer
+	}()
+
+	first := waitForAsk(t, a)
+
+	d.mu.Lock()
+	d.info = map[string]any{"SecurityOptions": []string{"name=apparmor,profile=default", "name=seccomp,profile=builtin", "name=cgroupns"}, "DefaultRuntime": "runsc"}
+	d.mu.Unlock()
+	server.Config.Handler.(*Gate).defaults.Read(context.Background())
+
+	approve(t, a, first)
+
+	got := refusalOf(t, <-done)
+	if got.Code != CodeApprovalPending || got.Approval == nil || got.Approval.ID == first || d.count() != before {
+		t.Fatalf("%+v (%d forwarded)", got, d.count()-before)
+	}
+
+	approve(t, a, got.Approval.ID)
+
+	if status, answer := send(t, server, "POST", createJane, body, asJane); status != http.StatusOK || !strings.Contains(d.last().body, `"Runtime":"runsc"`) {
+		t.Errorf("approved again: %d %s, forwarded %s", status, answer, d.last().body)
 	}
 }
 
@@ -802,9 +847,9 @@ func jsonUnmarshalAny(s string) (any, error) {
 // neither is the plain SHA-256 of what's guessable of it (a log reader can't test credentials).
 func TestRequestKeysAreTheProcesss(t *testing.T) {
 	first, second := NewApprovals(), NewApprovals()
-	fields := []string{"ask", "policy", "jane", "POST", "image.create", "/v1.56/images/create", "fromImage=ghcr.io%2Fjane%2Ftool\x00c2VjcmV0"}
+	fields := []string{"ask", "policy", "jane", "file", "POST", "image.create", "/v1.56/images/create", "fromImage=ghcr.io%2Fjane%2Ftool\x00c2VjcmV0"}
 	key := func(a *Approvals) string {
-		return requestKey(a.secret, fields[0], fields[1], fields[2], fields[3], fields[4], fields[5], fields[6], nil)
+		return requestKey(a.secret, fields[0], fields[1], fields[2], fields[3], fields[4], fields[5], fields[6], fields[7], nil)
 	}
 
 	if len(first.secret) != 32 || key(first) == key(second) {

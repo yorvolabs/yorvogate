@@ -57,7 +57,7 @@ func limitedGate(t *testing.T, d *docker, limits string, unauthenticated int) (s
 		t.Fatal(err)
 	}
 
-	server := NewServer(g)
+	server := NewServer(g, nil)
 	listener := ScopedLimitListener(raw, unauthenticated)
 
 	go func() { _ = server.Serve(listener) }()
@@ -622,7 +622,7 @@ func TestTheTotalBoundsScopedListenersOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		server := NewServer(h)
+		server := NewServer(h, nil)
 		go func() { _ = server.Serve(LimitListener(raw, MaxConnections)) }()
 		t.Cleanup(func() { _ = server.Close() })
 

@@ -4,24 +4,97 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [1.0.0-rc.2] - 2026-12-25
+
+The second release candidate of 1.0.0, to try 1.0 on real hosts before 1.0.0. It isn't for production. It refuses requests, configurations and scope files that 1.0.0-rc.1 and 0.5.3 took, so before you update:
+
+1. List your approvers in `admin.approver_uids` if you use `approvable`. Without it, only root may approve.
+2. Run the new `yorvogate check --docker` on your configuration, beside the running YorvoGate. It names what's refused at load, and each container that won't start again because of its networks.
+3. Give scripts that shorten object IDs at least 12 digits, and make every builder run as a numeric user.
+4. If a scope is removed at its expiry, stop any container that needs over 10 seconds to end before then.
+
+What every 1.x keeps is fixed at 1.0.0, not at 1.0.0-rc.1 as that candidate's notes said ([compatibility](https://github.com/yorvolabs/yorvogate/blob/v1.0.0-rc.2/docs/compatibility.md)). This section lists every change since 1.0.0-rc.1.
+
 ### Breaking (security)
 
+- Asks are seen and answered only by the users in the new `admin.approver_uids`, and by root alone when it isn't set. Until now, whoever could connect to the admin socket could. If you use `approvable`, list your approvers' user IDs. The configuration loads either way, and `yorvogate check` says who may approve. The image runs as user 65532, so `yorvogate approvals` inside its container is refused until you list 65532 (then anyone who can exec into the container can approve) or run the command on the host as root.
 - A container create, or a network connect, whose hostname on a shared network isn't one of the scope's names or its aliases there is refused (`policy.network`). Leave the hostname unset, or use a name under the scope's prefixes.
 - Starting, restarting, unpausing, attaching to, exec'ing in, copying to or from, exporting or listing the processes of one of a scope's containers that has what the scope may not have is refused (`scope.container-host-access`), and so is a create that joins its namespaces or volumes. Recreate such a container through the scope's listener.
+- A scope names a container, a network or an image by its whole name, its whole ID or at least 12 digits of its ID, as `docker ps` prints it. Fewer digits are answered as an object that doesn't exist (`scope.not-found`). Scripts that shorten IDs further must use 12 digits.
+- A list's or a prune's filters are checked, and one YorvoGate doesn't list is refused (`query.invalid`). `before` and `since` take the scope's own containers, or images it may inspect; `ancestor` takes images it may inspect, and lists nothing for another; a container list's `id` takes at least 12 digits ([filters](https://github.com/yorvolabs/yorvogate/blob/v1.0.0-rc.2/docs/configuration.md#filters)).
+- What a scope gets of a network's inspection, and of an image's inspection and list, is an allow-list of fields. A network's has no `Status`, `Services` or `Peers`. An image's inspection has no `Metadata` (`LastTagTime`). An image's `Containers` and `SharedSize` are `-1`, its manifests list no containers, and names the scope may not see are left out of every field.
+- A body with a `null` in a list of objects (`"Ulimits": [null]`) is refused (`body.invalid`), naming its place.
+- Starting, restarting or unpausing a container that has on its networks what its scope may not have now is refused (`policy.network`), and so is a create that joins its network: a network that isn't the scope's, or an alias, address, hostname or name on a shared network that isn't. Recreate the container. `check --docker` warns of each one before you update, and the scope status lists them (`withdrawn`).
+- Another scope's prefix covers a name in any case: with scopes `jane` and `jane-blog`, `jane` can't take `jane-BLOG-web-1`. Docker's DNS doesn't tell cases apart.
+- A shared network that carries another scope's owner label is refused to every other scope, whatever its scope file says. Remove the label, or the network from the file.
+- A container with legacy links (`docker run --link`, made through a trusted listener or before YorvoGate) is refused to its scope for what `scope.container-host-access` covers: links give it another container's address and environment. Recreate it on a network of the scope's.
+- A container or a builder made outside YorvoGate is refused to its scope (`scope.container-host-access`, `policy.builder`) when it has annotations (`docker run --annotation`) or another container's cgroup; a builder also when it runs under a runtime that's neither Docker's default nor one of the listener's `runtimes`, or has legacy links. Recreate it without them, or list the runtime. The scope can still inspect, stop and remove such a container.
+- A scope can't start or resize a privileged exec that a trusted client created in one of its containers (`scope.container-host-access`). Create the exec through the scope.
+- A create with a bind that relabels a volume Docker would create (`-v new:/path:z`) is refused (`policy.mount`). Create the volume first.
+- A filter that names objects (`ancestor`, `before`, `since`) takes at most 100 values.
+- A builder must run as a numeric user from 1 to 2147483647 (`1000:1000`, as BuildKit's rootless image does). A builder whose user is a name is refused (`policy.builder`): give it the user's ID.
 
-### Security
+### Added
 
-- **A scope could take another scope's name in Docker's DNS through a container's hostname** (1.0.0-rc.1, 0.5.2 and earlier). Docker gives a container's hostname as one of its DNS names on every network it joins, and YorvoGate checked only its name and aliases. On a shared network, such as one an orchestrator's reverse proxy joins for each site, a scope could set its container's hostname to another scope's claimed alias or container name, and the proxy could send that scope's traffic to it. A hostname on a shared network is now one of the scope's names or its aliases there, at create and at connect ([scope files](docs/configuration.md#scope-files-scoped-listeners)).
-- **A scope could use one of its containers made elsewhere with what the scope may not have** (1.0.0-rc.1, 0.5.2 and earlier). YorvoGate took a container with the scope's owner label as the scope's, and checked what it has only when the scope created it. One made for the scope by an orchestrator on a trusted listener, or before the scope existed, with the host's namespaces, devices or paths, could be run in, read, written or joined by the scope. Those are now refused, with the new reason code `scope.container-host-access`. The scope may still inspect, stop and remove it ([a container made elsewhere](docs/configuration.md#a-container-made-elsewhere)).
+- The [scope status](https://github.com/yorvolabs/yorvogate/blob/v1.0.0-rc.2/docs/configuration.md#scope-status) gives `socket_error` when a loaded scope's socket couldn't be opened, and a request that waits doesn't match until it is.
+- `yorvogate check` and the log at the start warn of a configuration file, a scopes folder or a `scope_sockets` folder that every user on the host can write.
+- `/readyz` has `degraded`: scopes whose sockets couldn't be opened, and a state file that can't be read or written. YorvoGate stays ready. The metrics `yorvogate_scope_sockets_failed` and `yorvogate_state_file_ok` say the same.
+- The scope status has `withdrawn`: the scope's own containers that have on their networks what it may not have now. `taken` also lists the hostnames and aliases that other owners' containers have on the scope's shared networks (kinds `hostname` and `alias`, with their `network`), and compares names in any case.
 
 ### Changed
 
+- **Breaking:** a removal at expiry gives a scope's containers 30 seconds in all to stop, 8 at a time, and then kills the rest ([removal at expiry](https://github.com/yorvolabs/yorvogate/blob/v1.0.0-rc.2/docs/configuration.md#removal-at-expiry)). Each had 10 seconds, one after another, so a scope with many ran on long past its expiry. Stop a container that needs longer before its scope expires.
+- **Breaking:** a restriction written with nothing in it (`[]`, `""`, or no value) is refused: a scope file's `certificates`, `peer_uids`, `egress`, `expires` and a token's `expires`, and a listener's `clients`, `pulls.registries`, `tls.client_ca` and `containers.egress`. It let more through, as leaving it out does: every certificate, or a scope that never expires. An item with no value in any list of the configuration is refused too, where it was dropped. Give it a value, or leave the setting out.
+- **Breaking:** an `admin.socket_group` that isn't a group's name or number is refused at load, as a listener's is.
+- **Breaking:** a listener's `address` or `admin.address` in a `scope_sockets` folder, or under it, is refused at load: a scope of that socket's name could take its place. Move the socket to a folder of its own.
+- **Breaking:** one scope name with two different owners in two listeners' folders is refused, where it was one scope with both files' names. The file whose owner the scope had keeps working. Give one of them another name.
+- **Breaking:** a command line with an argument or a flag its command doesn't take (`serve --docker`, `check file.yaml`) is a usage error, exit 2, where it was ignored. A wrong `approvals` subcommand exits 2, not 1.
+- What every 1.x keeps ([compatibility](https://github.com/yorvolabs/yorvogate/blob/v1.0.0-rc.2/docs/compatibility.md)) is fixed at 1.0.0, not at 1.0.0-rc.1: a candidate may still change it, and its release says what changed. It now also covers each reason code's HTTP statuses, the admin listener's endpoints, the webhook's headers, every setting's default and bounds, and what a trusted listener's `allow` covers.
+- A command's `--help` lists only the flags that command takes.
+- A create of a container, a network or a volume that a scope sent goes on until Docker answers it, also when its client goes, and counts in `limits.requests` until then.
+- After a start, a removal at expiry says `removed` 30 seconds later at the earliest. Nothing to do, unless a script waits for it for less.
+- A scope's client on its own socket is no longer told why a request couldn't be decided on: the log says why.
+- YorvoGate doesn't take over a unix socket that another running process still serves: the listener isn't opened. Stop the old one first. One that stops no longer removes its successor's socket.
+- The log names at most 20 of a request's headers that weren't forwarded (`headers_not_forwarded_more` counts the others), and a listener warns of at most 100 names.
+- An image load takes room in the spool as its archive comes, not all at once for the size it announces, and takes its turn (`spool.loads`) once the archive is in. So one scope's slow or announced upload no longer keeps the others from loading. When another scope's load doesn't fit, the upload of a scope that holds over half of the spool is ended with `load.spool-full`: retry it. An upload of under 1 MiB in a minute is ended (`load.stalled`).
+- What a client chose is made safe to show wherever it's written (the log, refusals, asks, the webhook, and what `yorvogate approvals` and `check --docker` print): characters that aren't seen or that change how others are shown are written as their codes, and long values are cut. A log line, and a refusal, no longer grow with the request.
+- `refused` log lines are limited for every reason code, not only for a scope past its limits: 10 a minute for each code of a scope, 60 for a scope and 600 in all, and as many apart for clients that are no scope. `refused lines dropped` says whose were dropped, and a `refused` line has its `scope` wherever it's known.
+- Two metrics count more, so check your alerts on them: `yorvogate_limit_log_dropped_total` counts every `refused` log line dropped, not only those of scopes past their limits; and with `scope_labels`, `yorvogate_refusals_total` has the `scope` also for a refusal made before the request was decided on (an expired scope, a body that couldn't be read, Docker's defaults), which had none.
+- A request with a name that doesn't show as it is (anything but printable ASCII without a space, or a login) isn't asked of a person: its refusal stands. `yorvogate approvals show` prints what's asked before the sentence with the client's names.
+- A refusal, in the answer and in the log, writes a value only where it's a name, a mode or a path. A log option is named without its value or the values the listener allows (its `allowed` is gone); a body that can't be read is told without the value that couldn't, and names an unknown field only when Docker could have a field of that name; a login in an image's name is left out, of the logged path too.
+- A container made elsewhere is refused for the volumes it mounts, as Docker reports them, and for any `/proc` or `/sys` path that every Docker masks and it doesn't. The refusal no longer says who made the container.
 - A release's image is signed in a job of its own, which runs only cosign: the job that builds and scans the image can't sign. The image is built with BuildKit pinned by digest and without QEMU, whose installer ran privileged. The signature's identity, and how you check it, stay the same.
 - The Release workflow refuses a tag that was signed under another version's name.
 
 ### Fixed
 
+- While a scope is removed at its expiry, its status and the log's `scope removal` line have `left` only once a pass over its objects has ended. Before, it was 0 until then, though objects were still there.
+- `yorvogate approvals approve <id> --by "Ana"`, as documented, failed: flags are now taken after the subcommand and the ID too.
+- A removal at expiry said `removed` while Docker was still finishing a create sent just before the expiry, and what that made stayed. It now waits for Docker's answer, and removes that too.
+- A Docker that hung while YorvoGate checked an egress-free scope's running containers held up everything else: scopes removed were still served, and a stop didn't begin. The check now runs apart, and one that failed is made again.
+- One scopes folder that couldn't be read kept every other listener's scope files from being read, so a scope removed there was still served. Nothing is removed at expiry for a scope whose folder can't be read.
+- While YorvoGate stops, a scope removed or expired has its streams ended at once, not at the end of `shutdown_grace`.
+- A scope's socket whose file was deleted is made again.
+- When Docker closes its side of a stream, what the client still sends reaches it.
+- A `limits.connections` raised by a reload lets in the connections already waiting. A reload that moves a listener leaves no connection to Docker open.
+- Pulls with a `platform` no longer wait for each other while Docker is slow.
+- A failure inside YorvoGate is one line of the log, with where it happened in `stack`, not plain text over many.
+- A request held for a person's approval was run on the scope file, the policy and Docker's defaults from before the wait. It's now decided on those in effect when it's answered, and is asked again when the scope's file or the listener's policy changed.
+- An approval outlived its scope: a new scope of the same name could use it with the same request. A scope's asks and approvals now end when its file changes, goes or expires.
+- A denial lasted up to an hour past its ask's `expires`. It ends then.
+- A few scopes could take every ask YorvoGate keeps, or every webhook post at once. Once half of the asks are taken, a scope that has one gets no other, and a scope has at most 2 of the 8 posts.
+- A monitoring client that gave up on `/readyz` made Docker look down to everyone for a second. Admin connections that send or read nothing are closed within seconds, so they don't lock the others out.
+- A request's body that YorvoGate checks and that isn't all there after 30 seconds is refused (`body.unreadable`), as documented: on a real connection the deadline had no effect, and the request held its scope's slot until the client left. A refused request whose body doesn't come is answered and its connection closed within about 3 seconds, so clients that don't authenticate can't hold a listener's connections with one.
+- An archive copied into a container (`docker cp`) isn't cut when Docker takes over a minute to unpack it after the last byte came.
+- A removal at expiry that had started removes nothing more once the scope's file has a later `expires` or no longer asks for removal, as when a new scope takes the name. Before, it went on, by the state file's record alone. The scope stays expired until its file has been removed for one read, and the log says `scope removal stopped`.
+- A scope whose files on two listeners include one that isn't valid keeps all it claimed, and a state file that couldn't be written is written again at the next scan, not only at the next change.
+- An answer of Docker's that YorvoGate filters for a scope (a list, `/info`, a network's or an image's inspection) goes on only as a 200. Another success, which Docker doesn't send today, would have gone unfiltered; it's refused (`gate.undecided`).
+- A container whose volume has no owner's label, which only its scope's containers mount, starts and takes an exec: an image's own volume, or one that `docker run -v name:/path` made earlier.
+- A rename to a name another owner's container has is refused in YorvoGate's words (`scope.name-taken`), which don't give that container's ID.
+- A field a newer Docker adds to an image's history is left out until YorvoGate knows it.
 - A volume that Docker creates for a bind (`docker run -v name:/path`) carries the scope's owner label, as one it creates for a mount does. Before, it was no one's: the scope couldn't mount it again, inspect it or remove it. One made that way earlier stays unlabeled: remove it through a trusted listener or Docker itself.
+- A scope's request to upgrade a stream to a protocol other than the one Docker switches to (`tcp`, or `websocket` for `attach/ws`) is refused with `400 stream.upgrade-only`. Before, it was answered `502 daemon.unreachable`, and logged and counted as Docker not answering.
+- A request whose client goes before Docker answers is no longer logged and counted as Docker not answering, and that log line now says the request's `endpoint` and `scope`. So when Docker hangs and clients give up first, there's no such line: `/readyz` shows a Docker that answers nothing, but not one that hangs on some requests only.
 
 ## [1.0.0-rc.1] - 2026-12-16
 
@@ -316,7 +389,8 @@ The first release.
 - **Every decision logged** as JSON; every refusal a Docker-style error that says why.
 - **Releases:** an image for x86_64 and arm64 (static, on distroless, as a user without privileges), with its SBOM and build provenance; reproducible binaries with signed checksums. The image of this release isn't signed: image signatures start with 0.2.0.
 
-[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v1.0.0-rc.1...HEAD
+[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v1.0.0-rc.2...HEAD
+[1.0.0-rc.2]: https://github.com/yorvolabs/yorvogate/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/yorvolabs/yorvogate/compare/v0.5.2...v1.0.0-rc.1
 [0.5.2]: https://github.com/yorvolabs/yorvogate/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/yorvolabs/yorvogate/compare/v0.5.0...v0.5.1

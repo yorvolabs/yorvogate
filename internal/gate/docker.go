@@ -38,6 +38,8 @@ func NewDocker(socket string) *Docker {
 			return dialer.DialContext(ctx, "unix", socket)
 		},
 		MaxIdleConns: 8,
+		// A connection nobody uses goes, also when its listener has
+		IdleConnTimeout: 90 * time.Second,
 	}
 
 	return &Docker{
@@ -45,6 +47,9 @@ func NewDocker(socket string) *Docker {
 		lists:  &http.Client{Transport: transport},
 	}
 }
+
+// Release closes the connections nobody uses.
+func (d *Docker) Release() { d.client.CloseIdleConnections() }
 
 // resolvedID is an object's full ID (a volume's name), as Docker answered it to YorvoGate's own
 // lookup: what a checked request names its object by, never a name or prefix the client gave.
@@ -205,6 +210,14 @@ func (d *Docker) fetch(ctx context.Context, version, path string, into any) (boo
 	return d.fetchWithin(ctx, version, path, maxEntry, into)
 }
 
+// statusError is a lookup Docker answered with neither the object nor a 404.
+type statusError struct {
+	code int
+	text string
+}
+
+func (e *statusError) Error() string { return e.text }
+
 // errAnswerTooLarge is a lookup's: Docker's answer is over the bound.
 var errAnswerTooLarge = errors.New("it's larger than YorvoGate reads")
 
@@ -232,7 +245,7 @@ func (d *Docker) fetchWithin(ctx context.Context, version, path string, bound in
 	}
 
 	if res.StatusCode != http.StatusOK {
-		return false, fmt.Errorf("asking Docker %s: %s", path, res.Status)
+		return false, &statusError{code: res.StatusCode, text: fmt.Sprintf("asking Docker %s: %s", path, res.Status)}
 	}
 
 	body := &io.LimitedReader{R: res.Body, N: bound}
@@ -415,10 +428,10 @@ func (d *Docker) labels(ctx context.Context, version, kind, id string) (map[stri
 
 // remove removes a container (stopped first, as docker stop does, then removed with its anonymous
 // volumes), a network or a volume, by its ID. One already gone is removed.
-func (d *Docker) remove(ctx context.Context, version, kind, id string) error {
+func (d *Docker) remove(ctx context.Context, version, kind, id string, grace time.Duration) error {
 	switch kind {
 	case "container":
-		if err := d.send(ctx, version, http.MethodPost, "/containers/"+url.PathEscape(id)+"/stop?t=10"); err != nil {
+		if err := d.send(ctx, version, http.MethodPost, fmt.Sprintf("/containers/%s/stop?t=%d", url.PathEscape(id), int(grace/time.Second))); err != nil {
 			return err
 		}
 

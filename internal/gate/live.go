@@ -16,6 +16,8 @@ type Live struct {
 	draining atomic.Bool
 	// Why listeners of the configuration in effect aren't open ("" when all are)
 	unopened atomic.Pointer[string]
+	// What the last scan of the scope files left not working
+	scanned atomic.Pointer[degradation]
 }
 
 // Unopened says why listeners of the configuration in effect aren't open, or that all are ("").

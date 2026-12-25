@@ -74,8 +74,8 @@ jobs:
           [ "$status $conclusion" = "completed success" ] || { echo "::error::CI's run on $GITHUB_SHA: $status, $conclusion ($url). No release without it."; exit 1; }
           echo "CI passed: $url"
 
-  # The image, pushed by its digest and scanned; nothing names it yet. No signing identity here: what
-  # builds it (BuildKit, the scanners) can't sign.
+  # The image, pushed by its digest; nothing names it yet, and it's scanned next. No signing identity
+  # here: what builds it (BuildKit, its SBOM scanner) can't sign.
   image:
     name: The image
     needs: check
@@ -144,6 +144,29 @@ jobs:
           provenance: mode=max
           sbom: generator=docker/buildkit-syft-scanner:stable-1@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
 
+  # Scanned in a job whose token only reads: the scanner is given it
+  scan:
+    name: Scan the image
+    needs: image
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read   # the image, which a new package may keep private
+    env:
+      IMAGE: ghcr.io/yorvolabs/yorvogate
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Sign in to Docker Hub, read-only (it refuses anonymous pulls at times)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Docker Hub's images from Google's mirror of it (no pull limit)
+        run: test/ci/registry-mirror.sh
       - name: No known flaw with a fix in it
         # Before it's signed ("Sign the image"): an image that fails here never checks out. Signed in (a new package may
         # still be private), its database from Google's mirror first (ghcr.io limits anonymous
@@ -154,7 +177,7 @@ jobs:
         run: |
           if ! out=$(docker run --rm -e TRIVY_USERNAME -e TRIVY_PASSWORD aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image \
               --quiet --db-repository mirror.gcr.io/aquasec/trivy-db,ghcr.io/aquasecurity/trivy-db \
-              --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE@${{ steps.image.outputs.digest }}" 2>&1); then
+              --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE@${{ needs.image.outputs.digest }}" 2>&1); then
             printf '%s\n' "$out"
             echo "::error title=Image scan::$(printf '%s' "$out" | grep -E 'FATAL|CRITICAL|HIGH|error' | head -5 | tr '\n' ' ' | cut -c1-900)"
             exit 1
@@ -164,7 +187,7 @@ jobs:
   # Its signature, in a job of its own once the scan passed: only cosign runs beside the identity
   sign:
     name: Sign the image
-    needs: image
+    needs: [image, scan]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:

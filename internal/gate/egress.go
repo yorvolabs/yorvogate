@@ -3,6 +3,7 @@ package gate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -25,72 +26,22 @@ func (s *scoped) egressFree() bool {
 	return s.scope.Egress == "none" || s.policy.Egress == "none"
 }
 
-// runsCode are the endpoints that run code in a container, or let it run again.
-var runsCode = []string{"container.start", "container.restart", "container.unpause", "container.attach", "container.attach-websocket", "exec.create", "exec.start"}
-
-// internal checks a network an egress-free scope's container joins, by name or ID.
-func (s *scoped) internal(network string, named where, add adder) {
-	n, err := s.docker.Network(s.ctx, s.version, network)
-
-	switch {
-	case err != nil:
-		add(CodeNetwork, named, nothingAllowed, "the network %s couldn't be checked: %v", network, err)
-	case n == nil || !n.Internal:
-		add(CodeEgress, named, nothingAllowed, "the network %s isn't internal (egress: none)", network)
-	}
-}
-
 // external names the networks of a container that aren't internal: its own, or, in another
-// container's network namespace, that one's (as many deep as Docker lets them go).
+// container's network namespace, that one's.
 func external(ctx context.Context, d *Docker, version string, c *container.InspectResponse) ([]string, error) {
-	for range 8 {
-		if c == nil || c.HostConfig == nil {
-			return nil, fmt.Errorf("its configuration couldn't be read")
-		}
-
-		other, ok := strings.CutPrefix(string(c.HostConfig.NetworkMode), "container:")
-		if !ok {
-			break
-		}
-
-		o, err := d.Container(ctx, version, other)
-		if err != nil {
-			return nil, err
-		}
-
-		if o == nil {
-			return nil, fmt.Errorf("the container %s whose network it joins isn't there", other)
-		}
-
-		c = o.inspection
+	c, err := networked(ctx, d, version, c)
+	if err != nil {
+		return nil, err
 	}
 
-	mode := string(c.HostConfig.NetworkMode)
-	if mode == "none" {
+	if c.HostConfig.NetworkMode.IsNone() {
 		return nil, nil
-	}
-
-	// Its networks: each it has an endpoint on, and the one its NetworkMode names (Docker's default
-	// bridge when it names none), so a container's settings that don't list it still have it checked.
-	if mode == "" || mode == "default" {
-		mode = "bridge"
-	}
-
-	ids := map[string]string{mode: mode}
-
-	if c.NetworkSettings != nil {
-		for name, e := range c.NetworkSettings.Networks {
-			ids[name] = name
-			if e != nil && e.NetworkID != "" {
-				ids[name] = e.NetworkID
-			}
-		}
 	}
 
 	var outside []string
 
-	for name, id := range ids {
-		n, err := d.Network(ctx, version, id)
+	for name, e := range joins(c) {
+		n, err := d.Network(ctx, version, lookedUp(name, e))
 		if err != nil {
 			return nil, err
 		}
@@ -108,7 +59,7 @@ func external(ctx context.Context, d *Docker, version string, c *container.Inspe
 // runsInside checks a container an egress-free scope runs code in: all its networks are internal.
 // Disconnecting it from the others, or recreating it, is the way to run it again.
 func (s *scoped) runsInside(c *object, builder bool) error {
-	if !s.egressFree() || builder || !slices.Contains(runsCode, s.req.Endpoint.Name) {
+	if !s.egressFree() || builder || s.does.runs == no {
 		return nil
 	}
 
@@ -136,14 +87,17 @@ func EgressLeaks(ctx context.Context, d *Docker, version, label, value string) (
 		return nil, err
 	}
 
-	var leaks []string
+	var (
+		leaks     []string
+		unchecked []error
+	)
 
 	for _, id := range running {
 		c, err := d.Container(ctx, version, id)
 
 		switch {
 		case err != nil:
-			leaks = append(leaks, fmt.Sprintf("%s (it couldn't be checked: %v)", id, err))
+			unchecked = append(unchecked, fmt.Errorf("container %s: %w", id, err))
 
 			continue
 		case c == nil:
@@ -153,7 +107,7 @@ func EgressLeaks(ctx context.Context, d *Docker, version, label, value string) (
 
 		outside, err := external(ctx, d, version, c.inspection)
 		if err != nil {
-			leaks = append(leaks, fmt.Sprintf("%s (its networks couldn't be checked: %v)", c.Name, err))
+			unchecked = append(unchecked, fmt.Errorf("the networks of container %s: %w", c.Name, err))
 
 			continue
 		}
@@ -165,5 +119,5 @@ func EgressLeaks(ctx context.Context, d *Docker, version, label, value string) (
 
 	slices.Sort(leaks)
 
-	return leaks, nil
+	return leaks, errors.Join(unchecked...)
 }

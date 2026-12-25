@@ -24,7 +24,9 @@ type ask struct {
 	Endpoint string
 	Key      string
 	// The listener's policy it was asked under (config.Listener.PolicyDigest)
-	Policy  string
+	Policy string
+	// The SHA-256 of the scope file it was asked under
+	File    string
 	Effects Effects
 	Asked   time.Time
 	// Until when it may be answered, or (approved) used
@@ -51,13 +53,19 @@ const (
 	askExpired  = "expired"
 )
 
-// maxAsks is how many asks the gate keeps, every listener's and scope's together.
-const maxAsks = 256
+const (
+	// maxAsks is how many asks wait or are approved, every listener's and scope's together. Once half
+	// are taken a scope gets one only, so a few scopes can't take them all.
+	maxAsks = 256
+	// maxEnded is how many of a scope's asks are kept once they're over, to be shown.
+	maxEnded = 16
+)
 
 var (
 	errTooManyAsks = errors.New("too many asks")
 	errNoAsk       = errors.New("no such ask")
 	errAnswered    = errors.New("the ask was answered already, or expired")
+	errNotLive     = errors.New("the scope's file or the listener's policy changed")
 )
 
 // Approvals are the process's asks, every listener's: in memory only. A restart forgets them, so
@@ -67,6 +75,10 @@ type Approvals struct {
 	byID  map[string]*ask
 	byKey map[string]*ask
 	now   func() time.Time
+	// What's in effect: each listener's policy (its digest), and its scopes' files (their SHA-256). An
+	// ask is made, and its approval used, only under these
+	policies map[string]string
+	files    map[string]map[string]string
 	// Told of each change of an ask (logged and counted)
 	changed func(a ask, event string, fields ...any)
 	// Told of each new ask, under the lock: it mustn't wait (a webhook's post, in the background)
@@ -104,6 +116,11 @@ func (a *Approvals) expire() {
 			a.changed(*x, "expired")
 		}
 
+		// A denial is over when its ask expires: the same request is asked again
+		if x.State == askDenied && !now.Before(x.Expires) && a.byKey[x.Key] == x {
+			delete(a.byKey, x.Key)
+		}
+
 		if x.State != askPending && x.State != askApproved && now.Sub(x.Expires) > time.Hour {
 			delete(a.byID, id)
 
@@ -114,30 +131,70 @@ func (a *Approvals) expire() {
 	}
 }
 
+// live tells whether a policy and a scope's file are the ones in effect.
+func (a *Approvals) live(listener, scope, policy, file string) bool {
+	return policy != "" && file != "" && a.policies[listener] == policy && a.files[listener][scope] == file
+}
+
+// forget drops a scope's oldest asks that are over, but for denials still in effect, past maxEnded.
+func (a *Approvals) forget(listener, scope string) {
+	var ended []*ask
+
+	for _, x := range a.byID {
+		if x.Listener == listener && x.Scope == scope && (x.State == askUsed || x.State == askExpired || x.State == askDenied && a.byKey[x.Key] != x) {
+			ended = append(ended, x)
+		}
+	}
+
+	if len(ended) <= maxEnded {
+		return
+	}
+
+	slices.SortFunc(ended, func(p, q *ask) int { return p.Asked.Compare(q.Asked) })
+
+	for _, x := range ended[:len(ended)-maxEnded] {
+		delete(a.byID, x.ID)
+
+		if a.byKey[x.Key] == x {
+			delete(a.byKey, x.Key)
+		}
+	}
+}
+
 // asked returns the ask of a request: the one of its key, if one is pending, approved or denied, or a
-// new one. A scope has at most pending asks waiting, and the gate maxAsks.
-func (a *Approvals) asked(listener, scope, endpoint, key, policy string, effects Effects, lifetime time.Duration, pending int) (ask, error) {
+// new one. A scope has at most pending asks waiting, and the gate maxAsks. None is made under a policy
+// or a scope file no longer in effect.
+func (a *Approvals) asked(listener, scope, endpoint, key, policy, file string, effects Effects, lifetime time.Duration, pending int) (ask, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
+	if !a.live(listener, scope, policy, file) {
+		return ask{}, errNotLive
+	}
+
 	a.expire()
+	a.forget(listener, scope)
 
 	if x, ok := a.byKey[key]; ok && x.State != askUsed && x.State != askExpired {
 		return *x, nil
 	}
 
-	waiting, live := 0, 0
+	waiting, live, own := 0, 0, 0
 	for _, x := range a.byID {
 		if x.State == askPending || x.State == askApproved {
 			live++
 
-			if x.Listener == listener && x.Scope == scope && x.State == askPending {
-				waiting++
+			if x.Listener == listener && x.Scope == scope {
+				own++
+
+				if x.State == askPending {
+					waiting++
+				}
 			}
 		}
 	}
 
-	if waiting >= pending || live >= maxAsks {
+	if waiting >= pending || live >= maxAsks || live >= maxAsks/2 && own > 0 {
 		a.changed(ask{Listener: listener, Scope: scope, Endpoint: endpoint, Key: key}, "too-many")
 
 		return ask{}, errTooManyAsks
@@ -145,7 +202,7 @@ func (a *Approvals) asked(listener, scope, endpoint, key, policy string, effects
 
 	now := a.now()
 	x := &ask{
-		ID: newAskID(), Listener: listener, Scope: scope, Endpoint: endpoint, Key: key, Policy: policy, Effects: effects,
+		ID: newAskID(), Listener: listener, Scope: scope, Endpoint: endpoint, Key: key, Policy: policy, File: file, Effects: effects,
 		Asked: now, Expires: now.Add(lifetime), State: askPending, decided: make(chan struct{}),
 	}
 	a.byID[x.ID], a.byKey[key] = x, x
@@ -203,7 +260,7 @@ func (a *Approvals) use(key string) bool {
 	a.expire()
 
 	x, ok := a.byKey[key]
-	if !ok || x.State != askApproved {
+	if !ok || x.State != askApproved || !a.live(x.Listener, x.Scope, x.Policy, x.File) {
 		return false
 	}
 
@@ -289,16 +346,33 @@ func (a *Approvals) list(peer *uint32) []ask {
 	return asks
 }
 
-// retainAll forgets the pending and approved asks of listeners not in policies, and of those asked
-// under another policy than the listener's now (a reload changed it): their requests are asked again.
-func (a *Approvals) retainAll(policies map[string]string) {
+// inEffect takes the policies and the scope files in effect now (either nil: as they were), and ends the
+// asks made under others: their requests are asked again.
+func (a *Approvals) inEffect(policies map[string]string, files map[string]map[string]string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
+	if policies != nil {
+		a.policies = policies
+	}
+
+	if files != nil {
+		a.files = files
+	}
+
 	for _, x := range a.byID {
-		if policy, ok := policies[x.Listener]; (!ok || x.Policy != policy) && (x.State == askPending || x.State == askApproved) {
+		if a.live(x.Listener, x.Scope, x.Policy, x.File) {
+			continue
+		}
+
+		if x.State == askPending || x.State == askApproved {
+			why := "scope-changed"
+			if a.policies[x.Listener] != x.Policy {
+				why = "policy-changed"
+			}
+
 			a.end(x, askExpired)
-			a.changed(*x, "expired", "why", "policy-changed")
+			a.changed(*x, "expired", "why", why)
 		}
 	}
 }
@@ -331,16 +405,16 @@ func newAskID() string {
 var lowerBase32 = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 
 // keyTag is the key's domain: a key of another kind, or another version of this one, never equals it.
-const keyTag = "yorvogate-approval-key/1\x00"
+const keyTag = "yorvogate-approval-key/2\x00"
 
 // requestKey is a request's key: the HMAC-SHA-256, under the process's secret, of what the gate would
-// forward, and for whom, under which policy. Each field is given with its length, so no two
+// forward, and for whom, under which policy and scope file. Each field is given with its length, so no two
 // splittings of the same bytes are the same key.
-func requestKey(secret []byte, listener, policy, scope, method, endpoint, path, query string, body []byte) string {
+func requestKey(secret []byte, listener, policy, scope, file, method, endpoint, path, query string, body []byte) string {
 	h := hmac.New(sha256.New, secret)
 	h.Write([]byte(keyTag))
 
-	for _, f := range [][]byte{[]byte(listener), []byte(policy), []byte(scope), []byte(method), []byte(endpoint), []byte(path), []byte(query), body} {
+	for _, f := range [][]byte{[]byte(listener), []byte(policy), []byte(scope), []byte(file), []byte(method), []byte(endpoint), []byte(path), []byte(query), body} {
 		var n [8]byte
 		binary.BigEndian.PutUint64(n[:], uint64(len(f)))
 		h.Write(n[:])

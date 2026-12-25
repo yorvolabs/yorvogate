@@ -9,7 +9,7 @@
   "properties": {
     "time": {"type": "string"},
     "level": {"enum": ["DEBUG", "INFO", "WARN", "ERROR"], "x-list": "closed", "description": "Closed: the levels."},
-    "msg": {"type": "string", "x-list": "open", "examples": ["allowed", "refused", "auth failed", "stream opened", "stream closed", "configuration reloaded", "configuration not reloaded", "stopping", "stopped", "auth failed lines dropped", "refused lines dropped", "approval", "images left out"]},
+    "msg": {"type": "string", "x-list": "open", "examples": ["allowed", "refused", "not forwarded", "Docker's answer not passed on", "auth failed", "stream opened", "stream closed", "configuration reloaded", "configuration not reloaded", "stopping", "stopped", "auth failed lines dropped", "refused lines dropped", "approval", "images left out"]},
     "log_version": {"const": 1},
     "request_id": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
     "client_request_id": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"},
@@ -27,6 +27,8 @@
     "kept": {"type": "string", "description": "On a state file line: the fields it holds that this build doesn't know, kept as they were, comma-separated."},
     "decision_ms": {"type": "number", "minimum": 0},
     "headers_not_forwarded": {"type": "array", "items": {"type": "string"}},
+    "headers_not_forwarded_more": {"type": "integer", "minimum": 1, "description": "How many more headers weren't forwarded than headers_not_forwarded names."},
+    "stack": {"type": "array", "items": {"type": "string"}, "description": "Where a failure inside YorvoGate happened, a line each: for its developers, to show and not to match on."},
     "other_owners_objects": {"type": "array", "items": {"type": "string"}},
     "other_owners_total": {"type": "integer"},
     "images_left_out": {"type": "integer", "minimum": 1},
@@ -43,7 +45,7 @@
     "summary": {"type": "string", "description": "An ask's effects in one sentence (event asked)."},
     "peer_uid": {"type": "integer", "minimum": 0, "description": "The admin socket's peer, as the kernel names it: who was shown the ask, or answered it."},
     "approver_note": {"type": "string", "maxLength": 128, "description": "What the person who answered wrote of themselves: a note, never checked."},
-    "why": {"type": "string", "x-list": "open", "examples": ["policy-changed", "timeout", "unreachable", "status", "busy", "secret", "too-large"]}
+    "why": {"type": "string", "x-list": "open", "examples": ["policy-changed", "scope-changed", "timeout", "unreachable", "status", "busy", "secret", "too-large"]}
   },
   "allOf": [
     {"if": {"properties": {"msg": {"enum": ["allowed", "refused"]}}, "required": ["msg"]},

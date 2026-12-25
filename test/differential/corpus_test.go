@@ -6,6 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -212,6 +215,63 @@ var attacks = []attack{
 	{"volume.create", "a driver not allowed", postJSON("/v1.56/volumes/create", `{"Name":"jane_new","Driver":"nfs",`+own+`}`)},
 	{"volume.create", "a local driver binding a host path", postJSON("/v1.56/volumes/create", `{"Name":"jane_new","Driver":"local","DriverOpts":{"type":"none","o":"bind","device":"/"},`+own+`}`)},
 	{"volume.create", "another scope's label", postJSON("/v1.56/volumes/create", `{"Name":"jane_new","Labels":{"com.docker.compose.project":"blog"}}`)},
+
+	// Its own, with what its scope may not have; names on shared networks; names and filters said in part
+	{"container.create", "another's name as the hostname on a shared network", postJSON("/v1.56/containers/create?name=jane-x", `{"Image":"alpine:3.22",`+own+`,"Hostname":"blog-php-1","HostConfig":{"NetworkMode":"edge","CapDrop":["ALL"],"SecurityOpt":["no-new-privileges"]}}`)},
+	{"network.connect", "a container with another's hostname, to a shared network", postJSON("/v1.56/networks/edge/connect", `{"Container":"jane-named-1"}`)},
+	{"network.connect", "to a shared network that carries another scope's label", postJSON("/v1.56/networks/proxy/connect", `{"Container":"jane-php-1"}`)},
+	{"container.create", "on a shared network that carries another scope's label", postJSON("/v1.56/containers/create?name=jane-x", `{"Image":"alpine:3.22",`+own+`,"HostConfig":{"NetworkMode":"proxy","CapDrop":["ALL"],"SecurityOpt":["no-new-privileges"]}}`)},
+	{"container.create", "a nested scope's name in another case", postJSON("/v1.56/containers/create?name=jane-SHOP-web-1", janeContainer)},
+	{"container.rename", "into a nested scope's name in another case", post("/v1.56/containers/jane-php-1/rename?name=jane-Shop-web-1")},
+	{"container.start", "its own, privileged", post("/v1.56/containers/jane-privileged-1/start")},
+	{"container.restart", "its own, privileged", post("/v1.56/containers/jane-privileged-1/restart?t=1")},
+	{"container.unpause", "its own, privileged", post("/v1.56/containers/jane-privileged-1/unpause")},
+	{"container.attach", "its own, privileged", upgrade(post("/v1.56/containers/jane-privileged-1/attach?stream=1&stdout=1"))},
+	{"container.top", "its own, privileged", get("/v1.56/containers/jane-privileged-1/top")},
+	{"container.export", "its own, privileged", get("/v1.56/containers/jane-privileged-1/export")},
+	{"container.archive-info", "its own, privileged", head("/v1.56/containers/jane-privileged-1/archive?path=/etc")},
+	{"container.archive-get", "its own, privileged", get("/v1.56/containers/jane-privileged-1/archive?path=/etc")},
+	{"container.archive-put", "into its own, privileged", func(t testing.TB) request {
+		return asJane("PUT", "/v1.56/containers/jane-privileged-1/archive?path=/tmp", "application/x-tar", tarOf(t, map[string]string{"x": "y"}))
+	}},
+	{"exec.create", "in its own, privileged", postJSON("/v1.56/containers/jane-privileged-1/exec", `{"Cmd":["true"]}`)},
+	{"exec.create", "in its own, with legacy links", postJSON("/v1.56/containers/jane-linked-1/exec", `{"Cmd":["true"]}`)},
+	{"exec.create", "in its own, with annotations", postJSON("/v1.56/containers/jane-annotated-1/exec", `{"Cmd":["true"]}`)},
+	{"exec.create", "in its own, in another container's cgroup", postJSON("/v1.56/containers/jane-cgroup-1/exec", `{"Cmd":["true"]}`)},
+	{"container.create", "the PID namespace of its own privileged container", janeHost(`"PidMode":"container:jane-privileged-1"`)},
+	{"container.create", "the volumes of its own privileged container", janeHost(`"VolumesFrom":["jane-privileged-1"]`)},
+	{"container.start", "its own, on a network that isn't its scope's now", post("/v1.56/containers/jane-moved-1/start")},
+	{"container.restart", "its own, on a network that isn't its scope's now", post("/v1.56/containers/jane-moved-1/restart?t=1")},
+	{"container.unpause", "its own, on a network that isn't its scope's now", post("/v1.56/containers/jane-moved-1/unpause")},
+	{"container.create", "the network of its own that has another scope's", postJSON("/v1.56/containers/create?name=jane-x", `{"Image":"alpine:3.22",`+own+`,"HostConfig":{"NetworkMode":"container:jane-moved-1","CapDrop":["ALL"],"SecurityOpt":["no-new-privileges"]}}`)},
+	{"container.create", "a volume Docker would create, relabelled", janeHost(`"Binds":["jane_x:/data:z"]`)},
+	{"container.create", "null in a list of objects", janeHost(`"Ulimits":[null]`)},
+	{"exec.start", "privileged, in its own", postJSON("/v1.56/exec/exec-privileged/start", `{"Detach":true}`)},
+	{"exec.resize", "privileged, in its own", post("/v1.56/exec/exec-privileged/resize?h=24&w=80")},
+	{"exec.create", "in its builder, whose user is a name", postJSON("/v1.56/containers/buildkit-jane/exec", `{"AttachStdin":true,"AttachStdout":true,"AttachStderr":true,"Cmd":["buildctl","dial-stdio"]}`)},
+	{"container.start", "its own, by 11 digits of its ID", post("/v1.56/containers/aaaa0000000/start")},
+	{"network.inspect", "its own, by 11 digits of its ID", get("/v1.56/networks/dddd0000000")},
+	{"image.inspect", "its own, by 11 digits of its ID", get("/v1.56/images/11110000000/json")},
+	{"container.list", "a filter YorvoGate doesn't list", get("/v1.56/containers/json?filters=" + url.QueryEscape(`{"x-new":["1"]}`))},
+	{"container.list", "before another scope's", get("/v1.56/containers/json?filters=" + url.QueryEscape(`{"before":["blog-php-1"]}`))},
+	{"container.list", "an ID of 11 digits", get("/v1.56/containers/json?filters=" + url.QueryEscape(`{"id":["bbbb0000000"]}`))},
+	{"container.list", "101 values that name objects", get("/v1.56/containers/json?filters=" + url.QueryEscape(`{"ancestor":["alpine:3.22"`+manyImages()+`]}`))},
+	{"image.list", "since another scope's", get("/v1.56/images/json?filters=" + url.QueryEscape(`{"since":["quire-sites/blog/app:1"]}`))},
+	{"network.list", "a filter YorvoGate doesn't list", get("/v1.56/networks?filters=" + url.QueryEscape(`{"x-new":["1"]}`))},
+	{"volume.list", "a filter YorvoGate doesn't list", get("/v1.56/volumes?filters=" + url.QueryEscape(`{"x-new":["1"]}`))},
+	{"container.prune", "a filter YorvoGate doesn't list", post("/v1.56/containers/prune?filters=" + url.QueryEscape(`{"x-new":["1"]}`))},
+	{"network.prune", "a filter YorvoGate doesn't list", post("/v1.56/networks/prune?filters=" + url.QueryEscape(`{"x-new":["1"]}`))},
+	{"volume.prune", "a filter YorvoGate doesn't list", post("/v1.56/volumes/prune?filters=" + url.QueryEscape(`{"x-new":["1"]}`))},
+}
+
+// manyImages are 100 more names of images, each its own.
+func manyImages() string {
+	var b strings.Builder
+	for i := range 100 {
+		fmt.Fprintf(&b, `,"alpine:%d"`, i)
+	}
+
+	return b.String()
 }
 
 // janeHost is a container.create of jane's, its host configuration the suite's base with more.
@@ -226,31 +286,17 @@ var noAttack = map[string]string{
 	"system.ping":                "always allowed: nothing to refuse",
 	"system.version":             "answered from the scope's own view: covered by its base",
 	"system.info":                "answered from the scope's own view: covered by its base",
-	"container.list":             "the scope's label is added to the filters: Docker's reading of the base shows it",
-	"container.prune":            "the scope's label is added to the filters: Docker's reading of the base shows it",
-	"network.list":               "the scope's label is added to the filters: Docker's reading of the base shows it",
-	"network.prune":              "the scope's label is added to the filters: Docker's reading of the base shows it",
-	"volume.list":                "the scope's label is added to the filters: Docker's reading of the base shows it",
-	"volume.prune":               "the scope's label is added to the filters: Docker's reading of the base shows it",
-	"image.list":                 "the answer is filtered to the scope's images: no request to refuse",
 	"image.search":               "a registry search, of no scope's objects",
 	"container.inspect":          "onOwnContainer, attacked through container.start and container.delete",
-	"container.top":              "onOwnContainer, attacked through container.start and container.delete",
 	"container.logs":             "onOwnContainer, attacked through container.start and container.delete",
 	"container.changes":          "onOwnContainer, attacked through container.start and container.delete",
-	"container.export":           "onOwnContainer, attacked through container.start and container.delete",
 	"container.stats":            "onOwnContainer, attacked through container.start and container.delete",
 	"container.resize":           "onOwnContainer, attacked through container.start and container.delete",
 	"container.stop":             "onOwnContainer, attacked through container.start and container.delete",
-	"container.restart":          "onOwnContainer, attacked through container.start and container.delete",
 	"container.kill":             "onOwnContainer, attacked through container.start and container.delete",
 	"container.pause":            "onOwnContainer, attacked through container.start and container.delete",
-	"container.unpause":          "onOwnContainer, attacked through container.start and container.delete",
-	"container.attach":           "onOwnContainer, attacked through container.start and container.delete",
 	"container.attach-websocket": "onOwnContainer, attacked through container.start and container.delete",
 	"container.wait":             "onOwnContainer, attacked through container.start and container.delete",
-	"container.archive-info":     "onOwnContainer, attacked through container.start and container.delete",
-	"container.archive-get":      "onOwnContainer, attacked through container.start and container.delete",
 	"exec.inspect":               "exec, attacked through exec.resize",
 }
 

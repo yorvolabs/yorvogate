@@ -23,6 +23,16 @@ upstream: unix:///var/run/docker.sock
 # another user's folder; a folder the image doesn't have is made root's for the volume.
 state_file: /var/lib/quire-gate/state.json
 
+# The gate's health and metrics, for the machine's monitoring: GET only (/healthz, /readyz, /metrics),
+# never Docker's API, and nothing a site's containers reach. On a unix socket in a host folder
+# (compose.yaml: /run/quire-gate/admin/admin.sock) that only root and one group may connect to: the
+# gate's own group, which compose.yaml gives as server.env's QUIRE_SERVER_GATE_MONITOR_GID (59990, the
+# group gate-monitor, unless set). So no socket_group here, and this file stays the release's. No site
+# is named in its answers, and no listener here lets a person approve a request, so it answers no asks.
+admin:
+  address: unix:///run/yorvogate/admin/admin.sock
+  scope_labels: false
+
 listeners:
   - name: trusted
     address: unix:///run/yorvogate/trusted/trusted.sock

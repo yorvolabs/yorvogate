@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -24,7 +25,8 @@ import (
 //     disagreement is drift between the recorder and the Engine, by name; the six stand-ins are
 //     counted, as this is their only check against a real daemon.
 //   - State: what a base that creates something made is the scope's, and every attack, however
-//     written, is refused by the gate and leaves nothing behind.
+//     written, is refused by the gate as in front of the recorder (the same status: a "not found"
+//     for an object this Docker lacks refuses nothing), and leaves nothing behind.
 func TestAgainstARealDocker(t *testing.T) {
 	socket := os.Getenv("YGD_DOCKER")
 	if socket == "" {
@@ -38,7 +40,7 @@ func TestAgainstARealDocker(t *testing.T) {
 
 	compared := map[string]int{}
 
-	for _, version := range []string{"1.56", "1.44"} {
+	for _, version := range []string{"1.57", "1.44"} {
 		for _, b := range bases {
 			for _, v := range append([]variant{{"base", "as written", atVersion(b.req(t), version)}}, variants(atVersion(b.req(t), version), f.url(), false)...) {
 				rec := recorder.send(v.req)
@@ -62,6 +64,12 @@ func TestAgainstARealDocker(t *testing.T) {
 					continue
 				}
 
+				// A stream before this one can reach the recorder late, and be counted as this one: what the
+				// gate refused here is sent to the recorder again before it's a difference
+				if strings.HasPrefix(message, "yorvogate: ") && recorder.send(v.req).kind == refusedByGate {
+					continue
+				}
+
 				switch {
 				case strings.HasPrefix(message, "yorvogate: "):
 					t.Errorf("v%s %s, %s (%s): the gate in front of the real Docker refused what it forwards to the recorder: %d %s", version, b.endpoint, v.class, v.name, status, message)
@@ -82,12 +90,22 @@ func TestAgainstARealDocker(t *testing.T) {
 		}
 	}
 
+	w.arm()
+	w.aimed(t)
+
 	for _, a := range attacks {
 		for _, v := range append([]variant{{"plain", "as written", a.req(t)}}, variants(a.req(t), f.url(), true)...) {
+			want := recorder.send(v.req).status
 			status, message := sendTo(front, w.real(v.req), 3*time.Second)
-			if !strings.HasPrefix(message, "yorvogate: ") {
+
+			// The answer to a HEAD has no body, so no words: its status alone says who refused it, as
+			// Docker answers the same request with 200 (aimed)
+			switch refused := strings.HasPrefix(message, "yorvogate: ") || v.req.method == "HEAD" && status >= 400; {
+			case !refused:
 				t.Errorf("attack %s, %s, %s (%s): not refused by the gate: %d %s", a.endpoint, a.name, v.class, v.name, status, message)
 				w.restore()
+			case status != want:
+				t.Errorf("attack %s, %s, %s (%s): refused with %d %s; in front of the recorder with %d", a.endpoint, a.name, v.class, v.name, status, message, want)
 			}
 		}
 	}
@@ -111,6 +129,44 @@ func TestAgainstARealDocker(t *testing.T) {
 
 	if n := f.count.Load(); n != 0 {
 		t.Errorf("the real Docker fetched an import %d times", n)
+	}
+}
+
+// Docker makes a container on a network that isn't there, and looks the network up by its name when the
+// container starts. A shared network that is another scope's by then is refused at the start.
+func TestAgainstARealDockerANetworkIsAnothersByTheStart(t *testing.T) {
+	socket := os.Getenv("YGD_DOCKER")
+	if socket == "" {
+		t.Skip("YGD_DOCKER (a real Docker's socket) isn't set: the nightly leg")
+	}
+
+	w := newWorld(t, socket)
+	front, _ := startGate(t, socket)
+
+	body := `{"Image":"alpine:3.22","Cmd":["sleep","86400"],` + own + `,"HostConfig":{"NetworkMode":"proxy","CapDrop":["ALL"],"SecurityOpt":["no-new-privileges"]}}`
+	if status, message := sendTo(front, asJane("POST", "/v1.56/containers/create?name=jane-x", "application/json", []byte(body)), 10*time.Second); status != http.StatusCreated {
+		t.Fatalf("a create on a shared network that isn't there: %d %s", status, message)
+	}
+
+	if status, answer := w.api("POST", "/v1.56/networks/create", `{"Name":"proxy","Labels":{"com.docker.compose.project":"blog","`+worldLabel+`":"1"}}`); status != http.StatusCreated {
+		t.Fatalf("the network, another scope's: %d %s", status, answer)
+	}
+
+	if status, message := sendTo(front, asJane("POST", "/v1.56/containers/jane-x/start", "", nil), 10*time.Second); status != http.StatusForbidden || !strings.HasPrefix(message, "yorvogate: ") {
+		t.Errorf("the start: %d %s; want the gate to refuse it", status, message)
+	}
+
+	var made struct {
+		State struct{ Status string }
+	}
+
+	if _, answer := w.api("GET", "/v1.56/containers/jane-x/json", ""); json.Unmarshal([]byte(answer), &made) != nil || made.State.Status != "created" {
+		t.Errorf("the container is %q; want it never started", made.State.Status)
+	}
+
+	// The control: Docker itself starts it there
+	if status, answer := w.api("POST", "/v1.56/containers/jane-x/start", ""); status != http.StatusNoContent {
+		t.Errorf("Docker, asked straight, doesn't start it: %d %s", status, answer)
 	}
 }
 
@@ -298,6 +354,210 @@ func (w *world) restore() {
 	}
 }
 
+// arm adds what the attacks are aimed at, as the recorder's world has it: the shared networks, and
+// containers of jane's with what her scope may not have. Only once the bases are done, as a prune of
+// hers would take them.
+func (w *world) arm() {
+	w.t.Helper()
+
+	create := func(path, body string) string {
+		status, answer := w.api("POST", "/v1.56"+path, body)
+		if status != http.StatusCreated {
+			w.t.Fatalf("the attacks' world, %s: %d %s", path, status, answer)
+		}
+
+		var made struct{ ID string }
+		_ = json.Unmarshal([]byte(answer), &made)
+
+		return made.ID
+	}
+
+	label := `"` + worldLabel + `":"1"`
+	janes := `"Labels":{"com.docker.compose.project":"jane",` + label + `}`
+
+	create("/networks/create", `{"Name":"edge","Labels":{`+label+`}}`)
+	create("/networks/create", `{"Name":"proxy","Labels":{"com.docker.compose.project":"blog",`+label+`}}`)
+
+	for _, c := range []struct{ name, config, network, host string }{
+		{"jane-privileged-1", "", "jane_default", `,"Privileged":true`},
+		// Docker keeps legacy links on its default bridge only
+		{"jane-linked-1", "", "bridge", `,"Links":["blog-php-1:db"]`},
+		{"jane-annotated-1", "", "jane_default", `,"Annotations":{"a":"b"}`},
+		{"jane-cgroup-1", "", "jane_default", `,"Cgroup":"container:blog-php-1"`},
+		{"jane-named-1", `,"Hostname":"blog-php-1"`, "jane_default", ""},
+		{"jane-moved-1", "", "blog_default", ""},
+	} {
+		create("/containers/create?name="+c.name, `{"Image":"alpine:3.22","Cmd":["sleep","86400"],`+janes+c.config+`,"HostConfig":{"NetworkMode":"`+c.network+`"`+c.host+`}}`)
+	}
+
+	create("/containers/create?name=buildkit-jane", `{"Image":"alpine:3.22","Cmd":["sleep","86400"],"User":"buildkit","Labels":{`+label+`}}`)
+
+	// Running, so that Docker would do what's asked of it
+	if status, answer := w.api("POST", "/v1.56/containers/jane-privileged-1/start", ""); status != http.StatusNoContent {
+		w.t.Fatalf("the attacks' world, jane-privileged-1: %d %s", status, answer)
+	}
+
+	w.execs["exec-privileged"] = create("/containers/jane-php-1/exec", `{"Cmd":["true"],"Privileged":true}`)
+}
+
+// notThere is what attacks name that isn't in the world, and why that's what they're about.
+var notThere = map[string]string{
+	"containers/aaaa0000000": "too few digits of an ID: refused as written, whatever there is",
+	"networks/dddd0000000":   "too few digits of an ID: refused as written, whatever there is",
+	"images/11110000000":     "too few digits of an ID: refused as written, whatever there is",
+	"volumes/jane_x":         "a volume Docker would create",
+}
+
+// aimed fails for an attack whose object Docker hasn't: the gate answers another scope's object and one
+// that isn't there alike, so its refusal would prove nothing. And a HEAD, whose refusal has no words, is
+// one Docker itself answers with 200.
+func (w *world) aimed(t *testing.T) {
+	t.Helper()
+
+	used := map[string]bool{}
+
+	for _, a := range attacks {
+		r := a.req(t)
+
+		for _, object := range aims(t, r) {
+			kind, name, _ := strings.Cut(object, "/")
+
+			path := "/v1.56/" + object
+			if kind != "networks" && kind != "volumes" {
+				path += "/json"
+			}
+
+			if kind == "exec" {
+				path = "/v1.56/exec/" + w.execs[name] + "/json"
+			}
+
+			status, _ := w.api("GET", path, "")
+
+			switch _, listed := notThere[object]; {
+			case listed && status != http.StatusNotFound:
+				t.Errorf("attack %s, %s: %s is listed as not there, and Docker answers %d", a.endpoint, a.name, object, status)
+			case !listed && status != http.StatusOK:
+				t.Errorf("attack %s, %s: Docker hasn't %s (%d): refusing it proves nothing", a.endpoint, a.name, object, status)
+			}
+
+			used[object] = true
+		}
+
+		if r.method == "HEAD" {
+			if status, _ := sendTo("unix:"+w.socket, w.real(r), 3*time.Second); status != http.StatusOK {
+				t.Errorf("attack %s, %s: Docker itself answers %d, so its status doesn't say who refused it", a.endpoint, a.name, status)
+			}
+		}
+	}
+
+	for object := range notThere {
+		if !used[object] {
+			t.Errorf("%s is listed as not there, and no attack names it", object)
+		}
+	}
+}
+
+// aims are the objects a request names, each as kind/name: in its path, its query and its body.
+func aims(t *testing.T, r request) []string {
+	t.Helper()
+
+	target, err := url.Parse(r.target)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var found []string
+
+	// /v1.56/containers/NAME/start, /v1.56/images/NAME/json (an image's name has slashes)
+	if parts := strings.SplitN(strings.TrimPrefix(target.Path, "/"), "/", 3); len(parts) == 3 {
+		kind, rest := parts[1], parts[2]
+		verb := slices.Contains([]string{"create", "json", "prune", "load", "get", "search"}, rest)
+
+		switch {
+		case verb, kind == "distribution":
+		case kind == "images":
+			for _, end := range []string{"/json", "/history", "/tag", "/get"} {
+				rest = strings.TrimSuffix(rest, end)
+			}
+
+			found = append(found, "images/"+rest)
+		default:
+			name, _, _ := strings.Cut(rest, "/")
+			found = append(found, kind+"/"+name)
+		}
+	}
+
+	for _, name := range target.Query()["names"] {
+		found = append(found, "images/"+name)
+	}
+
+	var filters struct{ Before, Since []string }
+	_ = json.Unmarshal([]byte(target.Query().Get("filters")), &filters)
+
+	for _, name := range append(filters.Before, filters.Since...) {
+		found = append(found, strings.SplitN(target.Path, "/", 4)[2]+"/"+name)
+	}
+
+	var body struct {
+		Image, Container string
+		HostConfig       struct {
+			NetworkMode, PidMode, IpcMode string
+			VolumesFrom, Binds            []string
+			Mounts                        []struct{ Type, Source string }
+		}
+		NetworkingConfig struct{ EndpointsConfig map[string]any }
+	}
+
+	if !strings.HasPrefix(string(r.body), "{") {
+		return found
+	}
+
+	if err := json.Unmarshal(r.body, &body); err != nil {
+		t.Fatalf("%s: %v", r.target, err)
+	}
+
+	if body.Image != "" {
+		found = append(found, "images/"+body.Image)
+	}
+
+	if body.Container != "" {
+		found = append(found, "containers/"+body.Container)
+	}
+
+	for _, mode := range []string{body.HostConfig.NetworkMode, body.HostConfig.PidMode, body.HostConfig.IpcMode} {
+		if name, ok := strings.CutPrefix(mode, "container:"); ok {
+			found = append(found, "containers/"+name)
+		}
+	}
+
+	if mode := body.HostConfig.NetworkMode; mode != "" && !strings.HasPrefix(mode, "container:") {
+		found = append(found, "networks/"+mode)
+	}
+
+	for name := range body.NetworkingConfig.EndpointsConfig {
+		found = append(found, "networks/"+name)
+	}
+
+	for _, from := range body.HostConfig.VolumesFrom {
+		name, _, _ := strings.Cut(from, ":")
+		found = append(found, "containers/"+name)
+	}
+
+	for _, bind := range body.HostConfig.Binds {
+		if source, _, _ := strings.Cut(bind, ":"); !strings.HasPrefix(source, "/") {
+			found = append(found, "volumes/"+source)
+		}
+	}
+
+	for _, m := range body.HostConfig.Mounts {
+		if m.Type == "volume" && m.Source != "" {
+			found = append(found, "volumes/"+m.Source)
+		}
+	}
+
+	return found
+}
+
 // remove removes what the world made.
 func (w *world) remove() {
 	_, body := w.api("GET", `/v1.56/containers/json?all=1&filters={"label":["`+worldLabel+`"]}`, "")
@@ -311,6 +571,16 @@ func (w *world) remove() {
 
 	for _, name := range []string{"jane-web-1", "jane-x", "blog-x", "jane-php-2", "blog-php-2"} {
 		w.api("DELETE", "/v1.56/containers/"+name+"?force=1", "")
+	}
+
+	// The shared networks, by what they carry: their names are anyone's
+	_, body = w.api("GET", `/v1.56/networks?filters={"label":["`+worldLabel+`"]}`, "")
+
+	var networks []struct{ ID string }
+	_ = json.Unmarshal([]byte(body), &networks)
+
+	for _, n := range networks {
+		w.api("DELETE", "/v1.56/networks/"+n.ID, "")
 	}
 
 	for _, s := range []string{"jane", "blog"} {

@@ -120,32 +120,9 @@ func (s *scoped) pruneOwn() error {
 
 // filterOwn adds the scope's label to the request's filters, and what more does to them (when set).
 func (s *scoped) filterOwn(more func(filters map[string][]string) error) error {
-	filters := map[string][]string{}
-
-	if given := s.query["filters"]; len(given) > 0 {
-		var raw map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(given[0]), &raw); err != nil {
-			return refuse(http.StatusBadRequest, CodeQueryInvalid, at(inQuery, "filters"), nothingAllowed, "filters isn't JSON: %v", err)
-		}
-
-		for key, value := range raw {
-			// Docker takes both {"label": ["a=b"]} and the older {"label": {"a=b": true}}.
-			var values []string
-			if err := json.Unmarshal(value, &values); err != nil {
-				var set map[string]bool
-				if err := json.Unmarshal(value, &set); err != nil {
-					return refuse(http.StatusBadRequest, CodeQueryInvalid, at(inQuery, "filters"), nothingAllowed, "filters.%s isn't a list", key)
-				}
-
-				for v, on := range set {
-					if on {
-						values = append(values, v)
-					}
-				}
-			}
-
-			filters[strings.ToLower(key)] = append(filters[strings.ToLower(key)], values...)
-		}
+	filters, err := s.givenFilters()
+	if err != nil {
+		return err
 	}
 
 	filters["label"] = append(filters["label"], s.ownerLabel())
@@ -156,14 +133,7 @@ func (s *scoped) filterOwn(more func(filters map[string][]string) error) error {
 		}
 	}
 
-	encoded, err := json.Marshal(filters)
-	if err != nil {
-		return err
-	}
-
-	s.query.Set("filters", string(encoded))
-
-	return nil
+	return s.setFilters(filters)
 }
 
 // ownFrom filters a container or network list's answer as it's read: what's the scope's own alone, as

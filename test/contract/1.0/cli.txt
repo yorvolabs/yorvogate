@@ -1,5 +1,5 @@
 # The command line 1.0 has. Every 1.x has each command, subcommand and flag, with the same meaning,
-# type and default, each flag taken as -name and as --name, and the same exit codes. More may be
+# type and default, each flag taken as -name and as --name by the commands whose takes line has it, and the same exit codes. More may be
 # added. Never edited in 1.x.
 command serve
 command check
@@ -13,6 +13,10 @@ flag config string /etc/yorvogate/yorvogate.yaml
 flag docker bool false
 flag json bool false
 flag by string
+takes serve config
+takes check config docker
+takes version json
+takes approvals config json by
 exit 0 it did what was asked
 exit 1 a check, a serve or an approval that failed
-exit 2 a usage error: no command, an unknown command, or a flag that isn't one
+exit 2 a usage error, found before any file is read: no command, an unknown command, subcommand or flag, a flag the command doesn't take, or an argument too many or too few

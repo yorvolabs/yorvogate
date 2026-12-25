@@ -81,18 +81,19 @@ func pullBase(d *http.Client) error {
 	return err
 }
 
-// createContainer creates a container of owner's (the host's: no scope's), running sleep, straight
-// with Docker.
+// createContainer creates a container of owner's, on its network (the host's: no scope's, on Docker's
+// default bridge), running sleep, straight with Docker.
 func createContainer(d *http.Client, owner, name string) (string, error) {
-	image := baseImage
+	image, network := baseImage, "bridge"
 	if owner != "host" {
-		image = "bench/" + owner + "/alpine"
+		image, network = "bench/"+owner+"/alpine", owner+"_default"
 	}
 
 	answer, err := must(d, "POST", api+"/containers/create?name="+name, map[string]any{
-		"Image":  image,
-		"Cmd":    []string{"sleep", "86400"},
-		"Labels": map[string]string{ownerLabel: owner, projectLabel: "yorvogate"},
+		"Image":      image,
+		"Cmd":        []string{"sleep", "86400"},
+		"Labels":     map[string]string{ownerLabel: owner, projectLabel: "yorvogate"},
+		"HostConfig": map[string]any{"NetworkMode": network},
 	})
 	if err != nil {
 		return "", err

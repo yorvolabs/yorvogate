@@ -4,4 +4,5 @@ Files 1.0 reads, which every 1.x reads with the same meaning (never edited in 1.
 - scopes/token: a token listener's scopes, jane with every optional field, eve not valid (its claims held by state.json);
   scopes/sockets: a scope-socket listener's, with peer_uids; scopes/mtls: an mTLS listener's, with certificates.
 - state.json: a state file of version 2 with every field set: eve's claims held, and its removal started.
-- differential/: the differential suite's configuration and scopes; decisions.txt is what 1.0 decides there.
+- differential/: the differential suite's configuration, scopes and requests (their bodies in base64); decisions.txt is what 1.0 decides on them.
+- settings/: a configuration or a scope file each, which settings.txt's rows change one setting of.

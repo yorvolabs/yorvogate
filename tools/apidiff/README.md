@@ -17,7 +17,7 @@ It reads each version's `swagger.yaml` from Go's module cache (`go mod download`
 
 Body fields are named as the gate names them: Docker's API names, `[]` for a list's element, `{}` for a map's value (`HostConfig.Mounts[].VolumeOptions.Labels`). `TestTheToolReadsBodiesAsTheGateDoes` checks that swagger and moby's Go types name the same fields at the gate's version. It lists the two that differ, and why.
 
-Docker's handlers read some query parameters that swagger doesn't list. Those are decided on by hand in the endpoint descriptors, and exercised by the differential suite. Response bodies are out of scope: the gate allow-lists what it passes on (0.3-c).
+Docker's handlers read some query parameters that swagger doesn't list. Those are decided on by hand in the endpoint descriptors, and exercised by the differential suite. Response bodies aren't compared: a field Docker adds to an answer isn't reported here. The gate allow-lists the fields of what may name others (`/info`, `/version`, and the inspection of a shared network or an image, `internal/gate/replies.go`). Its other answers are about the scope's own objects, and pass on what Docker says.
 
 ## `-propose`
 

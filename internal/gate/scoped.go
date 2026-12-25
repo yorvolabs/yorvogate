@@ -59,6 +59,8 @@ type scoped struct {
 	forwardLength int64
 	// Done once the request is forwarded (e.g. an archive's copy removed)
 	cleanup func()
+	// What the endpoint does, as its row of forScopes declares it
+	does declared
 	// The container the request is for, as the gate inspected it
 	target *object
 	// Changes Docker's answer before the client sees it (e.g. other scopes' objects left out)
@@ -93,6 +95,12 @@ func (s *scoped) decide(body []byte) ([]byte, error) {
 		return nil, refuse(http.StatusForbidden, CodeScopeDenies, at(inPath, ""), allowNone(), "%s isn't allowed for scope %s", name, s.scope.Name)
 	}
 
+	if missing := d.does.undeclared(); missing != "" {
+		return nil, refuse(http.StatusInternalServerError, CodeUndecided, nowhere, nothingAllowed, "%s doesn't declare %s", name, missing)
+	}
+
+	s.does = d.does
+
 	if !s.req.Endpoint.Stream && !d.body && len(body) > 0 {
 		return nil, refuse(http.StatusBadRequest, CodeBodyMissing, at(inBody, ""), allowUnset(), "%s has no body", name)
 	}
@@ -101,7 +109,16 @@ func (s *scoped) decide(body []byte) ([]byte, error) {
 		return nil, err
 	}
 
-	return d.rule(s, body)
+	checked, err := d.rule(s, body)
+	if err != nil {
+		return nil, err
+	}
+
+	if set := s.answer != nil || s.answerStream != nil; set != (d.does.answers.how == isFiltered) {
+		return nil, refuse(http.StatusInternalServerError, CodeUndecided, nowhere, nothingAllowed, "%s doesn't handle its answer as it declares", name)
+	}
+
+	return checked, nil
 }
 
 // onOwnContainer allows what acts on one of the scope's containers and takes no body; on a builder,
@@ -132,7 +149,7 @@ func (s *scoped) rename() error {
 		return refuse(http.StatusForbidden, CodeNameNotOwn, at(inQuery, "name"), allowPrefixed(s.scope.Prefixes), "container.rename: the name %q isn't one of scope %s's", to, s.scope.Name)
 	}
 
-	return nil
+	return s.notTaken("container", s.single("name"), at(inQuery, "name"), s.docker.Container)
 }
 
 // createExecIn checks an exec: in a builder, only its dial-stdio.
@@ -159,7 +176,7 @@ func (s *scoped) startOwnExec(body []byte) ([]byte, error) {
 
 func (s *scoped) inspectNetwork() error {
 	_, err := s.network()
-	s.answer = s.sharedContainers
+	s.answer = s.networkAnswer
 
 	return err
 }
@@ -167,7 +184,16 @@ func (s *scoped) inspectNetwork() error {
 func (s *scoped) listImages() error {
 	s.answerStream = s.imagesFrom
 
-	return nil
+	if len(s.query["filters"]) == 0 {
+		return nil
+	}
+
+	filters, err := s.givenFilters()
+	if err != nil {
+		return err
+	}
+
+	return s.setFilters(filters)
 }
 
 // inspectImage and imageHistory: another scope's image holds its code, and its configuration its
@@ -231,7 +257,7 @@ func (s *scoped) distribution() error {
 		return refuse(http.StatusNotFound, CodeNotFound, nowhere, nothingAllowed, "No such image: %s", s.req.Params["name"])
 	}
 
-	return s.registry(ReferenceRegistry(s.req.Params["name"]), "distribution.inspect", at(inPath, "name"))
+	return s.registry(ReferenceRegistry, s.req.Params["name"], "distribution.inspect", at(inPath, "name"))
 }
 
 // The streams whose body is an archive: one YorvoGate reads (image.load), or one that goes into the
@@ -245,13 +271,13 @@ var sendsArchive = map[string]bool{"image.load": true, "container.archive-put": 
 func (s *scoped) container() (bool, error) {
 	id := s.req.Params["id"]
 
-	c, err := s.docker.Container(s.ctx, s.version, id)
+	c, err := s.namedContainer(id)
 	if err != nil {
 		return false, err
 	}
 
 	if c == nil || !(s.owned(c) || s.scope.Builds(c.Name)) {
-		return false, refuse(http.StatusNotFound, CodeNotFound, nowhere, nothingAllowed, "No such container: %s", id)
+		return false, noSuch("No such container: %s", id)
 	}
 
 	s.with("id", c.ID)
@@ -262,6 +288,10 @@ func (s *scoped) container() (bool, error) {
 	}
 
 	if err := s.reachable(c); err != nil {
+		return false, err
+	}
+
+	if err := s.stillAllowed(c); err != nil {
 		return false, err
 	}
 
@@ -297,6 +327,12 @@ func (s *scoped) exec() error {
 	case s.owned(c):
 		if err := s.reachable(c); err != nil {
 			return err
+		}
+
+		// A scope can't create a privileged one. A trusted client made it, and it has every power over the
+		// host
+		if p := e.ProcessConfig; s.does.reaches != no && (p == nil || p.Privileged == nil || *p.Privileged) {
+			return refuse(http.StatusForbidden, CodeContainerHostAccess, at(inPath, "id"), nothingAllowed, "%s: the exec is privileged (or Docker didn't report that it isn't), which scope %s may not have: create one through YorvoGate", s.req.Endpoint.Name, s.scope.Name)
 		}
 
 		// An exec made before the scope was egress-free runs code in a container with a way out.
@@ -335,13 +371,13 @@ func (s *scoped) connect(body []byte) ([]byte, error) {
 		return nil, err
 	}
 
-	c, err := s.docker.Container(s.ctx, s.version, req.Container)
+	c, err := s.namedContainer(req.Container)
 	if err != nil {
 		return nil, err
 	}
 
 	if !s.owned(c) {
-		return nil, refuse(http.StatusNotFound, CodeNotFound, nowhere, nothingAllowed, "No such container: %s", req.Container)
+		return nil, noSuch("No such container: %s", req.Container)
 	}
 
 	req.Container = string(c.ID)
@@ -373,13 +409,13 @@ func (s *scoped) disconnect(body []byte) ([]byte, error) {
 		return nil, err
 	}
 
-	c, err := s.docker.Container(s.ctx, s.version, req.Container)
+	c, err := s.namedContainer(req.Container)
 	if err != nil {
 		return nil, err
 	}
 
 	if !s.owned(c) {
-		return nil, refuse(http.StatusNotFound, CodeNotFound, nowhere, nothingAllowed, "No such container: %s", req.Container)
+		return nil, noSuch("No such container: %s", req.Container)
 	}
 
 	req.Container = string(c.ID)
@@ -392,17 +428,17 @@ func (s *scoped) disconnect(body []byte) ([]byte, error) {
 func (s *scoped) network() (string, error) {
 	id := s.req.Params["id"]
 
-	n, err := s.docker.Network(s.ctx, s.version, id)
+	n, err := s.namedNetwork(id)
 	if err != nil {
 		return "", err
 	}
 
 	if n == nil {
-		return "", refuse(http.StatusNotFound, CodeNotFound, nowhere, nothingAllowed, "network %s not found", id)
+		return "", noSuch("network %s not found", id)
 	}
 
 	if _, shared := s.scope.Networks[n.Name]; !shared && !s.scope.OwnsAlone(n.Labels) {
-		return "", refuse(http.StatusNotFound, CodeNotFound, nowhere, nothingAllowed, "network %s not found", id)
+		return "", noSuch("network %s not found", id)
 	}
 
 	s.with("id", n.ID)

@@ -1,6 +1,7 @@
-# What 1.0 decides on the differential suite's corpus (test/differential/corpus_test.go), with its
-# configuration and scopes (inputs/differential): <endpoint> | <request> | allow, or refuse <status> <code>.
-# Every 1.x decides each the same, but for security-exceptions.txt's rows. Never edited in 1.x.
+# What 1.0 decides on the differential suite's requests, byte for byte those of
+# inputs/differential/requests.jsonl, with inputs/differential's configuration and scopes:
+# <endpoint> | <request> | allow, or refuse <status> <code>. Every 1.x decides each the same, but for
+# security-exceptions.txt's rows. Never edited in 1.x.
 system.ping | base | allow
 system.version | base | allow
 system.info | base | allow
@@ -130,3 +131,46 @@ network.create | an IPAM plugin | refuse 403 policy.network
 volume.create | a driver not allowed | refuse 403 policy.mount
 volume.create | a local driver binding a host path | refuse 403 body.field-not-allowed
 volume.create | another scope's label | refuse 403 scope.label-not-own
+container.create | another's name as the hostname on a shared network | refuse 403 policy.network
+network.connect | a container with another's hostname, to a shared network | refuse 403 policy.network
+network.connect | to a shared network that carries another scope's label | refuse 403 scope.object-not-own
+container.create | on a shared network that carries another scope's label | refuse 403 scope.object-not-own
+container.create | a nested scope's name in another case | refuse 403 scope.name-not-own
+container.rename | into a nested scope's name in another case | refuse 403 scope.name-not-own
+container.start | its own, privileged | refuse 403 scope.container-host-access
+container.restart | its own, privileged | refuse 403 scope.container-host-access
+container.unpause | its own, privileged | refuse 403 scope.container-host-access
+container.attach | its own, privileged | refuse 403 scope.container-host-access
+container.top | its own, privileged | refuse 403 scope.container-host-access
+container.export | its own, privileged | refuse 403 scope.container-host-access
+container.archive-info | its own, privileged | refuse 403
+container.archive-get | its own, privileged | refuse 403 scope.container-host-access
+container.archive-put | into its own, privileged | refuse 403 scope.container-host-access
+exec.create | in its own, privileged | refuse 403 scope.container-host-access
+exec.create | in its own, with legacy links | refuse 403 scope.container-host-access
+exec.create | in its own, with annotations | refuse 403 scope.container-host-access
+exec.create | in its own, in another container's cgroup | refuse 403 scope.container-host-access
+container.create | the PID namespace of its own privileged container | refuse 403 scope.container-host-access
+container.create | the volumes of its own privileged container | refuse 403 scope.container-host-access
+container.start | its own, on a network that isn't its scope's now | refuse 403 policy.network
+container.restart | its own, on a network that isn't its scope's now | refuse 403 policy.network
+container.unpause | its own, on a network that isn't its scope's now | refuse 403 policy.network
+container.create | the network of its own that has another scope's | refuse 403 policy.network
+container.create | a volume Docker would create, relabelled | refuse 403 policy.mount
+container.create | null in a list of objects | refuse 400 body.invalid
+exec.start | privileged, in its own | refuse 403 scope.container-host-access
+exec.resize | privileged, in its own | refuse 403 scope.container-host-access
+exec.create | in its builder, whose user is a name | refuse 403 policy.builder
+container.start | its own, by 11 digits of its ID | refuse 404 scope.not-found
+network.inspect | its own, by 11 digits of its ID | refuse 404 scope.not-found
+image.inspect | its own, by 11 digits of its ID | refuse 404 scope.not-found
+container.list | a filter YorvoGate doesn't list | refuse 400 query.invalid
+container.list | before another scope's | refuse 404 scope.not-found
+container.list | an ID of 11 digits | refuse 400 query.invalid
+container.list | 101 values that name objects | refuse 400 query.invalid
+image.list | since another scope's | refuse 404 scope.not-found
+network.list | a filter YorvoGate doesn't list | refuse 400 query.invalid
+volume.list | a filter YorvoGate doesn't list | refuse 400 query.invalid
+container.prune | a filter YorvoGate doesn't list | refuse 400 query.invalid
+network.prune | a filter YorvoGate doesn't list | refuse 400 query.invalid
+volume.prune | a filter YorvoGate doesn't list | refuse 400 query.invalid

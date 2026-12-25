@@ -145,8 +145,8 @@ func TestARemovedListenersRequestIsRefused(t *testing.T) {
 // Lowering spool.loads and spool.limit by a reload keeps the loads in flight: they keep their turn
 // and their bytes; new ones wait, or are told to retry, until what's held is under the new limits.
 func TestLoweringTheSpoolsLimitsKeepsLoadsInFlight(t *testing.T) {
-	defer func(w time.Duration) { loadWait = w }(loadWait)
-	loadWait = 50 * time.Millisecond
+	defer func(w time.Duration) { turnWait = w }(turnWait)
+	turnWait = 50 * time.Millisecond
 
 	c, err := config.Parse([]byte("version: 1\nupstream: unix:///var/run/docker.sock\nspool: {dir: " + t.TempDir() + ", loads: 3, limit: 3145728}\nlisteners:\n  - {name: sites, address: 'tcp://127.0.0.1:2376', mode: scoped, scopes: /etc/sites}\n"))
 	if err != nil {
@@ -158,30 +158,30 @@ func TestLoweringTheSpoolsLimitsKeepsLoadsInFlight(t *testing.T) {
 
 	var releases []func()
 
-	for _, scope := range []string{"a", "b", "c"} {
-		release, err := spool.turn(ctx, scope, 3)
+	for _, load := range []string{"a", "b", "c"} {
+		release, err := spool.turn(ctx, 3)
 		if err != nil {
-			t.Fatalf("%s's turn under loads 3: %v", scope, err)
+			t.Fatalf("%s's turn under loads 3: %v", load, err)
 		}
 
 		releases = append(releases, release)
 	}
 
 	// A reload lowers spool.loads to 1: the three keep their turn, a fourth is told to retry
-	if _, err := spool.turn(ctx, "d", 1); err == nil {
+	if _, err := spool.turn(ctx, 1); err == nil {
 		t.Fatal("a fourth load had a turn with 3 in flight under loads 1")
 	}
 
 	releases[0]()
 	releases[1]()
 
-	if _, err := spool.turn(ctx, "e", 1); err == nil {
+	if _, err := spool.turn(ctx, 1); err == nil {
 		t.Error("a load had a turn with 1 in flight under loads 1")
 	}
 
 	releases[2]()
 
-	release, err := spool.turn(ctx, "f", 1)
+	release, err := spool.turn(ctx, 1)
 	if err != nil {
 		t.Fatalf("once they've ended, a load under loads 1: %v", err)
 	}
@@ -286,7 +286,7 @@ func TestARemovedClientPinEndsItsStreams(t *testing.T) {
 	g.Follow(live)
 
 	raw, _ := net.Listen("tcp", "127.0.0.1:0")
-	server := NewServer(g)
+	server := NewServer(g, nil)
 	go func() { _ = server.Serve(tls.NewListener(raw, set.For("admin").Config())) }()
 	t.Cleanup(func() { _ = server.Close() })
 

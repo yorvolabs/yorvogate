@@ -2,7 +2,8 @@
 # Whether a version tag may be released: a release tag's form (vX.Y.Z or vX.Y.Z-rc.N), annotated and
 # signed by a key in .github/release-signers as main lists them (a tag's own commit can't add its
 # signer), on its own maintenance branch (release/X.Y for vX.Y.*) once it exists, on main until then, after
-# v1.0.0-rc.1 from 1.x on, with the changelog's section for its version. Whether CI passed on it, on
+# v1.0.0-rc.1 (1.0.0 and its candidates) or v1.0.0 (every later release), with the contract its candidate had
+# (1.0.0 itself), and the changelog's section for its version. Whether CI passed on it, on
 # that branch, is the Release workflow's next step: the branch goes to $GITHUB_OUTPUT as branch=.
 # Usage: .github/release-check.sh v0.4.0
 set -eu
@@ -77,14 +78,38 @@ if ! git merge-base --is-ancestor "$commit" "origin/$branch"; then
 	exit 1
 fi
 
-# test/contract/1.0 is frozen as 1.0.0-rc.1 has it (test/ci/contract-frozen.sh): every release
-# after it must come after it, or the check would have no tag to hold the folder to
+# test/contract/1.0 is held to 1.0.0's last candidate until 1.0.0, and to 1.0.0 from then on
+# (test/ci/contract-frozen.sh): a release must come after the tag it's held to
 case $tag in
-v0.* | v1.0.0-rc.1) ;;
-*)
-	if ! git fetch --quiet --no-tags --force origin "refs/tags/v1.0.0-rc.1:refs/tags/v1.0.0-rc.1" ||
-		! git merge-base --is-ancestor "refs/tags/v1.0.0-rc.1^{commit}" "$commit"; then
-		echo "::error::$tag needs v1.0.0-rc.1 before it, on its commit's history: 1.0's contract is held to that tag, so 1.x starts with it."
+v0.* | v1.0.0-rc.1) needs= ;;
+v1.0.0 | v1.0.0-rc.*) needs=v1.0.0-rc.1 ;;
+*) needs=v1.0.0 ;;
+esac
+
+if [ -n "$needs" ]; then
+	if ! git fetch --quiet --no-tags --force origin "refs/tags/$needs:refs/tags/$needs" ||
+		! git merge-base --is-ancestor "refs/tags/$needs^{commit}" "$commit"; then
+		echo "::error::$tag needs $needs before it, on its commit's history: 1.0's contract is held to that tag."
+		exit 1
+	fi
+fi
+
+# What the contract changes since the candidate before is in the run's summary, for whoever approves the
+# release; and v1.0.0 changes nothing of its last candidate's
+case $tag in
+v1.0.0 | v1.0.0-rc.*)
+	git fetch --quiet --no-tags --force origin "refs/tags/v1.0.0-rc.*:refs/tags/v1.0.0-rc.*"
+
+	status=0
+	difference=$(CONTRACT_REPO=$PWD "$(dirname "$0")/../test/ci/contract-frozen.sh" candidate "$tag" 2>&1) || status=$?
+	printf '%s\n' "$difference"
+
+	if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+		printf '%s\n' '~~~~diff' "$difference" '~~~~' >>"$GITHUB_STEP_SUMMARY"
+	fi
+
+	if [ "$status" -ne 0 ]; then
+		echo "::error::$tag doesn't have 1.0's contract as its last candidate has it: release another candidate first."
 		exit 1
 	fi
 	;;

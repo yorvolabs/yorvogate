@@ -46,8 +46,7 @@ const FormatVersion = 1
 
 // Config is the whole configuration.
 type Config struct {
-	// Version is the format: 1. Without it, a configuration is read as 1 with a warning until 0.4,
-	// which refuses it.
+	// Version is the format: 1. A configuration without it is refused.
 	Version *int `yaml:"version"`
 	// Upstream is Docker's socket: "unix:///var/run/docker.sock".
 	Upstream string `yaml:"upstream"`
@@ -105,6 +104,22 @@ type Admin struct {
 	SocketGroup string `yaml:"socket_group"`
 	// ScopeLabels adds a scope label to the refusal counter (one series per scope and code)
 	ScopeLabels bool `yaml:"scope_labels"`
+	// ApproverUIDs are the users who may list, see and answer asks on the admin socket; root alone when
+	// it's not set. Whoever else may connect to it has its monitoring only.
+	ApproverUIDs []uint32 `yaml:"approver_uids"`
+}
+
+// Approves tells whether a user of the admin socket may see and answer asks.
+func (a *Admin) Approves(uid uint32) bool {
+	if a == nil {
+		return false
+	}
+
+	if len(a.ApproverUIDs) == 0 {
+		return uid == 0
+	}
+
+	return slices.Contains(a.ApproverUIDs, uid)
 }
 
 // AdminListener is the admin listener as a listener, for the address checks every listener has.
@@ -336,6 +351,10 @@ func Parse(content []byte) (*Config, error) {
 		return nil, errors.New("the configuration must be one YAML document")
 	}
 
+	if err := checkEmptied(content); err != nil {
+		return nil, err
+	}
+
 	if err := c.check(); err != nil {
 		return nil, err
 	}
@@ -372,38 +391,8 @@ func deprecationsIn(content []byte) []string {
 		return nil
 	}
 
-	var root yaml.Node
-	if yaml.Unmarshal(content, &root) != nil {
-		return nil
-	}
-
 	used := map[string]bool{}
-
-	var walk func(n *yaml.Node, path string)
-	walk = func(n *yaml.Node, path string) {
-		switch n.Kind {
-		case yaml.DocumentNode:
-			for _, c := range n.Content {
-				walk(c, path)
-			}
-		case yaml.SequenceNode:
-			for _, c := range n.Content {
-				walk(c, path+"[]")
-			}
-		case yaml.MappingNode:
-			// Its keys and values, in turn
-			for i := 1; i < len(n.Content); i += 2 {
-				key := n.Content[i-1].Value
-				if path != "" {
-					key = path + "." + key
-				}
-
-				used[key] = true
-				walk(n.Content[i], key)
-			}
-		}
-	}
-	walk(&root, "")
+	eachKey(content, func(path string, _ *yaml.Node) { used[path] = true })
 
 	var lines []string
 	for path, instead := range deprecated {
@@ -415,6 +404,96 @@ func deprecationsIn(content []byte) []string {
 	slices.Sort(lines)
 
 	return lines
+}
+
+// restrictions are the settings that let more through when they're left out, by their path, each with
+// what that is. Written with nothing in them, they're refused: whoever removes the last of what one
+// lists means no one, not everyone.
+var restrictions = map[string]string{
+	"listeners[].clients":           "every certificate of the CA's connects",
+	"listeners[].pulls.registries":  "Docker Hub is allowed",
+	"listeners[].tls.client_ca":     "clients present no certificate",
+	"listeners[].containers.egress": "each scope's file decides",
+}
+
+// checkEmptied refuses a restriction written with nothing in it, and an item with no value in any list:
+// YAML's decoder drops that one, so a list of nothing else is an empty one.
+func checkEmptied(content []byte) error {
+	var err error
+
+	eachKey(content, func(path string, v *yaml.Node) {
+		none := v.ShortTag() == "!!null"
+
+		switch without, ok := restrictions[path]; {
+		case err != nil:
+		case none && strings.HasSuffix(path, "[]"):
+			err = fmt.Errorf("%s: an item with no value: give it one, or remove it", strings.TrimSuffix(path, "[]"))
+		case ok && (none || v.Kind == yaml.SequenceNode && len(v.Content) == 0 || v.Kind == yaml.ScalarNode && v.Value == ""):
+			err = fmt.Errorf("%s: written with nothing in it: give it a value, or leave it out (without it, %s)", path, without)
+		}
+	})
+
+	return err
+}
+
+// eachKey calls visit for each key of a configuration that parses, with its path ("listeners[].name")
+// and its value, and for each item of a list ("listeners[]"), those an alias or a merge brings included.
+func eachKey(content []byte, visit func(path string, value *yaml.Node)) {
+	var root yaml.Node
+	if yaml.Unmarshal(content, &root) != nil {
+		return
+	}
+
+	var walk func(n *yaml.Node, path string)
+	walk = func(n *yaml.Node, path string) {
+		switch n.Kind {
+		case yaml.AliasNode:
+			walk(n.Alias, path)
+		case yaml.DocumentNode:
+			for _, c := range n.Content {
+				walk(c, path)
+			}
+		case yaml.SequenceNode:
+			for _, c := range n.Content {
+				if c.Kind == yaml.AliasNode {
+					c = c.Alias
+				}
+
+				visit(path+"[]", c)
+				walk(c, path+"[]")
+			}
+		case yaml.MappingNode:
+			// Its keys and values, in turn
+			for i := 1; i < len(n.Content); i += 2 {
+				key, value := n.Content[i-1].Value, n.Content[i]
+				if value.Kind == yaml.AliasNode {
+					value = value.Alias
+				}
+
+				if n.Content[i-1].ShortTag() == "!!merge" {
+					// One mapping, or a list of them, whose keys are this one's
+					merged := []*yaml.Node{value}
+					if value.Kind == yaml.SequenceNode {
+						merged = value.Content
+					}
+
+					for _, m := range merged {
+						walk(m, path)
+					}
+
+					continue
+				}
+
+				if path != "" {
+					key = path + "." + key
+				}
+
+				visit(key, value)
+				walk(value, key)
+			}
+		}
+	}
+	walk(&root, "")
 }
 
 func (c *Config) check() error {
@@ -525,6 +604,10 @@ func (c *Config) check() error {
 		names[l.Name], addresses[address] = true, true
 	}
 
+	if err := c.checkSocketFolders(); err != nil {
+		return err
+	}
+
 	for _, l := range c.Listeners {
 		if l.ExpiryRemoval && c.StateFile == "" {
 			return fmt.Errorf("listeners: %s: expiry_removal: only with state_file, where a removal's start is kept, so a restart can't bring a scope back halfway through it", l.Name)
@@ -552,6 +635,43 @@ func (c *Config) check() error {
 	}
 
 	return nil
+}
+
+// checkSocketFolders refuses a unix address, a listener's or the admin's, anywhere in a scope_sockets
+// folder: YorvoGate makes each scope's socket there by the scope's name, so a scope called as that socket
+// would have its place, or be answered in its place.
+func (c *Config) checkSocketFolders() error {
+	inside := func(what, address string) error {
+		path, ok := strings.CutPrefix(address, "unix://")
+		if !ok {
+			return nil
+		}
+
+		for _, l := range c.Listeners {
+			if l.ScopeSockets != "" && Under(filepath.Clean(path), l.ScopeSockets) {
+				return fmt.Errorf("%s: %s is in listener %s's scope_sockets folder, where a scope's socket could take its place: use another folder", what, address, l.Name)
+			}
+		}
+
+		return nil
+	}
+
+	for i, l := range c.Listeners {
+		if err := inside(fmt.Sprintf("listeners[%d]: address", i), l.Address); err != nil {
+			return err
+		}
+	}
+
+	if c.Admin == nil {
+		return nil
+	}
+
+	return inside("admin.address", c.Admin.Address)
+}
+
+// Under tells whether a path is a folder, or anywhere in it (both clean and absolute).
+func Under(path, folder string) bool {
+	return path == folder || strings.HasPrefix(path, strings.TrimSuffix(folder, "/")+"/")
 }
 
 func (l *Listener) check() error {
@@ -950,8 +1070,16 @@ func (a *Admin) check(c *Config) error {
 		if a.SocketGroup != "" {
 			return errors.New("admin.socket_group: for a unix socket only")
 		}
+
+		if len(a.ApproverUIDs) > 0 {
+			return errors.New("admin.approver_uids: for a unix socket only (a TCP connection has no user)")
+		}
 	default:
 		return fmt.Errorf("admin.address: unix:///absolute/path or tcp://<loopback>:<port>, not %q", a.Address)
+	}
+
+	if a.SocketGroup != "" && !group.MatchString(a.SocketGroup) {
+		return fmt.Errorf("admin.socket_group: %q must be a group's name or number", a.SocketGroup)
 	}
 
 	for _, l := range c.Listeners {

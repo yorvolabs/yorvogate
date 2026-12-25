@@ -1,0 +1,23 @@
+# The admin listener's endpoints as 1.0 answers them: method and path, who asks, when, the status and the
+# Content-Type. Every 1.x answers each the same; endpoints may be added. Never edited in 1.x.
+# Who: anyone (whoever may connect); approver (a user in admin.approver_uids on the unix socket, or root
+# where it isn't set); other (any other user on the unix socket); tcp (a client of a loopback address).
+# {pending} is an ask that waits, {ended} one answered already, {none} no ask's.
+GET /healthz | anyone | serving | 200 | text/plain; charset=utf-8
+GET /metrics | anyone | serving | 200 | text/plain; version=0.0.4; charset=utf-8
+GET /readyz | anyone | ready | 200 | application/json
+GET /readyz | anyone | not ready | 503 | application/json
+POST /healthz | anyone | serving | 405 | text/plain; charset=utf-8
+GET /containers/json | anyone | serving | 404 | text/plain; charset=utf-8
+GET /approvals | approver | serving | 200 | application/json
+GET /approvals | other | serving | 403 | application/json
+GET /approvals | tcp | serving | 404 | text/plain; charset=utf-8
+GET /approvals/{pending} | approver | serving | 200 | application/json
+GET /approvals/{pending} | other | serving | 403 | application/json
+GET /approvals/{none} | approver | serving | 404 | application/json
+POST /approvals/{pending} | other | approve | 403 | application/json
+POST /approvals/{pending} | approver | neither | 400 | application/json
+POST /approvals/{pending} | approver | approve | 200 | application/json
+POST /approvals/{pending} | approver | deny | 200 | application/json
+POST /approvals/{ended} | approver | approve | 409 | application/json
+POST /approvals/{none} | approver | approve | 404 | application/json

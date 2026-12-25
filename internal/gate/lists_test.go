@@ -449,9 +449,15 @@ func TestAPruneSparesWhatAnotherScopeOwnsToo(t *testing.T) {
 				d.addObjects(fakeObject{string(rune('a'+i)) + addedID[1:], "jane-x-" + string(rune('1'+i)), labels})
 			}
 
+			// Docker's volume prune has no until
+			given, until := c.filters, []string{"1h"}
+			if kind == "volume" {
+				given, until = strings.Replace(given, `"until":["1h"],`, "", 1), nil
+			}
+
 			query := ""
-			if c.filters != "" {
-				query = "?filters=" + url.QueryEscape(c.filters)
+			if given != "" {
+				query = "?filters=" + url.QueryEscape(given)
 			}
 
 			before := d.count()
@@ -479,7 +485,7 @@ func TestAPruneSparesWhatAnotherScopeOwnsToo(t *testing.T) {
 					t.Errorf("%s, %s: forwarded %v", c.name, kind, f)
 				}
 
-				if c.filters != "" && (!slices.Contains(f["label"], "x=y") || !slices.Equal(f["until"], []string{"1h"})) {
+				if c.filters != "" && (!slices.Contains(f["label"], "x=y") || !slices.Equal(f["until"], until)) {
 					t.Errorf("%s, %s: the request's filters: %v", c.name, kind, f)
 				}
 			}
@@ -653,7 +659,8 @@ var selectsByOwner = map[string]string{
 	"filterOwn":       "its callers: listOwn, listOwnVolumes (TestAListLeavesOutWhatAnotherScopeOwnsToo), pruneOwn",
 	"pruneOwn":        "TestAPruneSparesWhatAnotherScopeOwnsToo",
 	"counts":          "TestCountsAreOfItsOwnAlone",
-	"TakenWarnings":   "a Taken's owner, not the scope's label (taken_test.go)",
+	"warning":         "a Taken's owner, not the scope's label (taken_test.go)",
+	"WithdrawnFrom":   "leaves out what another scope's label also marks (TestWhatWasWithdrawnIsListed)",
 	"pass":            "removableBy (TestARemovalRemovesExactlyTheScopes)",
 }
 

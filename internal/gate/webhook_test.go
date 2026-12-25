@@ -257,21 +257,19 @@ func TestAHostileReceiverCostsTheRequestNothing(t *testing.T) {
 	}
 }
 
-// At most 8 posts are under way at once: an ask beyond them isn't posted, and that's logged, never
-// waited for.
+// At most 8 posts are under way at once, 2 of one scope's: an ask beyond them isn't posted, and that's
+// logged, never waited for. Another scope's still is.
 func TestPostsAreBounded(t *testing.T) {
-	const slots = 8
-
 	release := make(chan struct{})
 	rc := &receiver{answer: func(http.ResponseWriter, *http.Request) { <-release }}
 	server, _, lines, _ := askingWithWebhook(t, rc, "0s")
 	t.Cleanup(func() { close(release) })
 
-	for i := range slots {
+	for i := range scopeSlots {
 		asked(t, server, "POST", "/v1.56/containers/create?name=jane-php-"+string(rune('a'+i)), encode(withNetAdmin()), asJane)
 	}
 
-	rc.waitForPosts(t, slots)
+	rc.waitForPosts(t, scopeSlots)
 
 	id := asked(t, server, "POST", "/v1.56/containers/create?name=jane-php-z", encode(withNetAdmin()), asJane)
 	line := lines.waitFor(t, func(l map[string]any) bool { return l["event"] == "webhook-failed" && l["approval_id"] == id })
@@ -280,8 +278,30 @@ func TestPostsAreBounded(t *testing.T) {
 		t.Errorf("why %v", line["why"])
 	}
 
-	if n := len(rc.received()); n != slots {
-		t.Errorf("%d posts, want %d", n, slots)
+	asked(t, server, "POST", "/v1.56/containers/create?name=jake-a-1", jakeWithNetAdmin(), asJake)
+
+	if n := len(rc.waitForPosts(t, scopeSlots+1)); n != scopeSlots+1 {
+		t.Errorf("%d posts, want %d", n, scopeSlots+1)
+	}
+
+	// Every scope's together: 8, however many scopes; a slot freed is taken again
+	w := &webhooks{slots: make(chan struct{}, webhookSlots), posting: map[[2]string]int{}}
+	taken := 0
+
+	for i := range 20 {
+		if w.take(ask{Listener: "ask", Scope: "other-" + string(rune('a'+i))}) {
+			taken++
+		}
+	}
+
+	if taken != webhookSlots {
+		t.Errorf("%d slots taken, want %d", taken, webhookSlots)
+	}
+
+	w.free(ask{Listener: "ask", Scope: "other-a"})
+
+	if !w.take(ask{Listener: "ask", Scope: "other-z"}) {
+		t.Error("a slot freed wasn't taken")
 	}
 }
 

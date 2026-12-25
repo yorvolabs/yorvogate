@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -87,7 +88,7 @@ func TestTheApprovalsCommand(t *testing.T) {
 	}
 
 	for _, args := range [][]string{{}, {"approve"}, {"list", "x"}, {"forget", "x"}} {
-		if code, _, errs := approvals(args...); code != 1 || !strings.Contains(errs, "list, show ID, approve ID or deny ID") {
+		if code, _, errs := approvals(args...); code != 2 || !strings.Contains(errs, "list, show ID, approve ID or deny ID") {
 			t.Errorf("%q: %d %q", args, code, errs)
 		}
 	}
@@ -97,5 +98,28 @@ func TestTheApprovalsCommand(t *testing.T) {
 
 	if code, _, errs := approvals("list"); code != 1 || !strings.Contains(errs, "admin listener's unix socket") {
 		t.Errorf("a TCP admin: %d %q", code, errs)
+	}
+}
+
+// What an ask holds is printed as what it is, what's asked before the sentence with the client's names,
+// also when the gate that answers doesn't escape them.
+func TestAnAskIsPrintedSafely(t *testing.T) {
+	var a map[string]any
+	if err := json.Unmarshal([]byte(askJSON), &a); err != nil {
+		t.Fatal(err)
+	}
+
+	a["effects"].(map[string]any)["summary"] = "Creates x\x1b[2A\x1b[2K\r\nreviewed\u202e by Ana"
+	raw, _ := json.Marshal(a)
+
+	var out bytes.Buffer
+	if err := printApproval(&out, raw, false); err != nil {
+		t.Fatal(err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 4 || !strings.HasPrefix(lines[1], "  request key") || !strings.HasPrefix(lines[2], "  asks capability.add") ||
+		lines[3] != `  Creates x\u001b[2A\u001b[2K\r\nreviewed\u202e by Ana` {
+		t.Errorf("%q", lines)
 	}
 }

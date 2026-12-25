@@ -256,7 +256,8 @@ func TestAnEgressFreeScopesExecStarts(t *testing.T) {
 	}
 }
 
-// A running container that can't be inspected is named as one that couldn't be checked, not left out.
+// A running container that can't be inspected is named as one that couldn't be checked, not left out, and
+// the check fails, to be made again; what it did find is told.
 func TestEgressLeaksNameWhatCouldntBeChecked(t *testing.T) {
 	d := startDocker(t)
 
@@ -265,11 +266,11 @@ func TestEgressLeaksNameWhatCouldntBeChecked(t *testing.T) {
 	t.Cleanup(func() { containerNetworks[janeAgent] = []string{"jane_internal", "quire-egress"} })
 
 	leaks, err := EgressLeaks(context.Background(), NewDocker(d.socket), "1.56", "com.docker.compose.project", "jane")
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || !strings.Contains(err.Error(), "the networks of container jane-agent-1: the container gone whose network it joins isn't there") {
+		t.Errorf("the check: %v", err)
 	}
 
-	if got := strings.Join(leaks, "; "); !strings.Contains(got, "jane-agent-1 (its networks couldn't be checked: the container gone whose network it joins isn't there)") || !strings.Contains(got, "jane-php-1 (jane_default)") {
+	if got := strings.Join(leaks, "; "); !strings.Contains(got, "jane-php-1 (jane_default)") || strings.Contains(got, "jane-agent-1") {
 		t.Errorf("leaks: %s", got)
 	}
 }

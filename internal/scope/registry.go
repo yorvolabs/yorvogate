@@ -57,6 +57,7 @@ type Registry struct {
 	mu sync.Mutex
 	// Per folder, what each file held when it was last read
 	loaded []map[string]entry
+	read   []folderRead
 	// Whether a file changed since the last snapshot
 	dirty bool
 	// Each scope's last accepted claims, by name; read from the state file once
@@ -80,6 +81,8 @@ type Registry struct {
 		sync.Mutex
 		snap *snapshot
 		next chan struct{}
+		// Why each scope's socket couldn't be opened, by listener: as published, and as last told
+		sockets, told map[string]map[string]string
 	}
 	// Asks for a reload now (one pending at most)
 	requests chan struct{}
@@ -138,7 +141,7 @@ func NewRegistry(folders []Folder, state string) *Registry {
 		loaded[i] = map[string]entry{}
 	}
 
-	r := &Registry{folders: folders, state: state, loaded: loaded, dirty: true, requests: make(chan struct{}, 1)}
+	r := &Registry{folders: folders, state: state, loaded: loaded, read: make([]folderRead, len(folders)), dirty: true, requests: make(chan struct{}, 1)}
 	r.published.next = make(chan struct{})
 
 	return r
@@ -163,9 +166,10 @@ func (r *Registry) Store(listener string) *Store {
 	return nil
 }
 
-// Reload reads the scope files that changed and, when any did, swaps in a new snapshot. When a
-// folder can't be read, the snapshot in use stays, and the error says why. A state file that can't
-// be written isn't an error here: StateProblem tells it.
+// Reload reads the scope files that changed and, when any did, swaps in a new snapshot. A folder that
+// can't be read keeps the scopes and claims it had, and the error says why; the others' are swapped in
+// all the same. At the start, a folder that's there and can't be read is an error, and nothing is loaded.
+// A state file that can't be written isn't an error here: StateProblem tells it.
 func (r *Registry) Reload() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -178,23 +182,50 @@ func (r *Registry) Reload() error {
 	first := r.snapshot.Load() == nil
 	r.missing = nil
 
-	for i, f := range r.folders {
-		changed, err := scanFolder(f, r.loaded[i])
-		if first && errors.Is(err, os.ErrNotExist) {
-			// At the start, a folder not there yet has no scopes. Later, a folder that goes away is
-			// an error: the snapshot in use stays, rather than its scopes' claims being released.
-			r.missing = append(r.missing, f.Dir)
+	var unread []error
 
-			continue
-		} else if err != nil {
+	for i, f := range r.folders {
+		// Into a map of its own when its files are to be parsed again, so what's loaded stays if the
+		// folder can't be read now
+		loaded := r.loaded[i]
+		if r.read[i].again {
+			loaded = map[string]entry{}
+		}
+
+		changed, err := scanFolder(f, loaded)
+		if err != nil && first && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("listener %s: %w", f.Listener, err)
 		}
 
-		r.dirty = r.dirty || changed
+		r.read[i].failed = err != nil
+
+		if err != nil {
+			// A folder never read (not there at the start) has no scopes yet. One that goes away later
+			// keeps those it had, and their claims: they aren't released for it.
+			if !r.read[i].once {
+				r.missing = append(r.missing, f.Dir)
+			}
+
+			if !first {
+				unread = append(unread, fmt.Errorf("listener %s: %w", f.Listener, err))
+			}
+
+			continue
+		}
+
+		r.loaded[i] = loaded
+		r.dirty = r.dirty || changed || r.read[i].again
+		r.read[i] = folderRead{once: true}
 	}
 
 	if !r.dirty {
-		return nil
+		// Nothing changed, but what's held may still not be on disk: a write that failed is tried again
+		// at every read until one works, or a restart would forget it.
+		if r.writeErr != nil {
+			r.write()
+		}
+
+		return errors.Join(unread...)
 	}
 
 	// A removal's record goes with the scope's last file (while a folder is missing, which scopes it
@@ -218,18 +249,23 @@ func (r *Registry) Reload() error {
 	r.snapshot.Store(snap)
 	r.dirty = false
 
-	if !equalHeld(held, r.held) || removed {
+	if !equalHeld(held, r.held) || removed || r.writeErr != nil {
 		r.held = held
 		// What was kept for a scope whose claims went goes with them
 		r.extra = r.extra.only(held)
 
-		if r.state != "" && !r.readOnly {
-			// The snapshot is in use either way; StateProblem tells the error until a write works.
-			r.writeErr = writeState(r.state, held, r.removing, r.extra)
-		}
+		r.write()
 	}
 
-	return nil
+	return errors.Join(unread...)
+}
+
+// write keeps what's held in the state file, if there's one to write. The snapshot is in use either
+// way; StateProblem tells the error until a write works.
+func (r *Registry) write() {
+	if r.state != "" && !r.readOnly {
+		r.writeErr = writeState(r.state, r.held, r.removing, r.extra)
+	}
 }
 
 // StartRemoval records that a scope's removal has started, in the state file, before anything is
@@ -259,6 +295,8 @@ func (r *Registry) StartRemoval(name string) error {
 		return err
 	}
 
+	r.writeErr = nil
+
 	// The next reload pins the scope expired
 	r.dirty = true
 
@@ -284,7 +322,7 @@ func (r *Registry) SetExpiryRemoval(allowed map[string]bool) {
 	for i, f := range r.folders {
 		if f.ExpiryRemoval != allowed[f.Listener] {
 			r.folders[i].ExpiryRemoval = allowed[f.Listener]
-			r.loaded[i] = map[string]entry{}
+			r.read[i].again = true
 			r.dirty = true
 		}
 	}
@@ -317,6 +355,54 @@ func (r *Registry) Reserved() []string {
 	}
 
 	return slices.Clone(snap.reserved)
+}
+
+// Files are the SHA-256 (hex) of the scope files in effect, by listener and scope: of those valid and
+// not expired at a time.
+func (r *Registry) Files(now time.Time) map[string]map[string]string {
+	files := map[string]map[string]string{}
+
+	snap := r.snapshot.Load()
+	if snap == nil {
+		return files
+	}
+
+	for i, f := range r.folders {
+		of := map[string]string{}
+
+		for name, s := range snap.folders[i].views {
+			if !s.Expired(now) {
+				of[name] = s.file
+			}
+		}
+
+		files[f.Listener] = of
+	}
+
+	return files
+}
+
+// Unread tells whether a listener's folder couldn't be read at the last reload: its scopes are the ones it
+// had before.
+func (r *Registry) Unread(listener string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	for i, f := range r.folders {
+		if f.Listener == listener {
+			return r.read[i].failed
+		}
+	}
+
+	return false
+}
+
+// folderRead is how a folder's reading went.
+type folderRead struct {
+	// Whether it was ever read, and whether it couldn't be at the last reload
+	once, failed bool
+	// Its files are to be parsed again, though they didn't change
+	again bool
 }
 
 // Missing names the scopes folders that didn't exist at the start (read as empty).
@@ -467,10 +553,15 @@ func (c claims) has(want claim) bool {
 	return found
 }
 
-// union adds a scope's claims to c (one name's files in two folders are one scope).
-func (c claims) union(s *Scope) claims {
+// claimed are the claims a scope's file makes.
+func claimed(s *Scope) claims {
+	return claims{Owner: s.Owner, Prefixes: s.Prefixes, Images: s.Images, Builders: s.Builders, Aliases: aliasClaims(s)}
+}
+
+// union adds other claims of the same scope to c (one name's files in two folders are one scope).
+func (c claims) union(o claims) claims {
 	if c.Owner == (Label{}) {
-		c.Owner = s.Owner
+		c.Owner = o.Owner
 	}
 
 	add := func(to []string, from []string) []string {
@@ -483,10 +574,10 @@ func (c claims) union(s *Scope) claims {
 		return to
 	}
 
-	c.Prefixes = add(slices.Clone(c.Prefixes), s.Prefixes)
-	c.Images = add(slices.Clone(c.Images), s.Images)
-	c.Builders = add(slices.Clone(c.Builders), s.Builders)
-	c.Aliases = add(slices.Clone(c.Aliases), aliasClaims(s))
+	c.Prefixes = add(slices.Clone(c.Prefixes), o.Prefixes)
+	c.Images = add(slices.Clone(c.Images), o.Images)
+	c.Builders = add(slices.Clone(c.Builders), o.Builders)
+	c.Aliases = add(slices.Clone(c.Aliases), o.Aliases)
 
 	return c
 }
@@ -494,7 +585,9 @@ func (c claims) union(s *Scope) claims {
 // resolve decides which scopes are valid, and the claims held from now on.
 //
 // Each name with a valid file claims what its files say; a name whose files exist but none is
-// valid keeps the claims held for it (reserved: it can't act, but no one else gets them). Where
+// valid keeps the claims held for it (reserved: it can't act, but no one else gets them). A name with
+// a valid file and one that isn't (or whose folder is missing) claims both: what its valid files say,
+// and what's held for it, since what the other file said last is only there. Where
 // names collide on a claim, the one that already held it keeps it and the others are refused; where
 // none held it (two new scopes, or a restart without a state file), all of them are refused. A
 // refused scope's held claims stay reserved. Nothing depends on files' times, so the same files and
@@ -509,13 +602,23 @@ func resolve(folders []Folder, loaded []map[string]entry, held map[string]claims
 		}
 	}
 
-	for _, files := range loaded {
+	owned := ownersApart(folders, loaded, held, keepHeld)
+
+	for i, files := range loaded {
 		for name, e := range files {
 			present[name] = true
 
-			if e.err == nil {
-				valid[name] = valid[name].union(e.scope)
+			if e.err == nil && owned[i][name] == nil {
+				valid[name] = valid[name].union(claimed(e.scope))
 			}
+		}
+	}
+
+	for name, c := range valid {
+		unread := keepHeld || slices.ContainsFunc(loaded, func(files map[string]entry) bool { return files[name].err != nil }) ||
+			slices.ContainsFunc(owned, func(files map[string]error) bool { return files[name] != nil })
+		if h, ok := held[name]; ok && unread {
+			valid[name] = c.union(h)
 		}
 	}
 
@@ -650,11 +753,13 @@ func resolve(folders []Folder, loaded []map[string]entry, held map[string]claims
 			switch {
 			case e.err != nil:
 				view.errors[name] = e.err
+			case owned[i][name] != nil:
+				view.errors[name] = owned[i][name]
 			case refused[name] != nil:
 				view.errors[name] = fmt.Errorf("scope file %s: %w", filepath.Join(folders[i].Dir, name+".json"), refused[name])
 			default:
 				s := *e.scope
-				s.index = idx
+				s.index, s.file = idx, e.digest
 				_, s.removing = removing[name]
 				view.views[name] = &s
 			}
@@ -668,6 +773,72 @@ func resolve(folders []Folder, loaded []map[string]entry, held map[string]claims
 	}
 
 	return snap, next
+}
+
+// ownersApart refuses the files of one scope name that say different owners in different folders: one name is
+// one scope, so what one of them may do the other's client would do too. The file with the owner held for
+// the name keeps working and the others are refused; where none is held, all are. A file that can't be read
+// now still counts, by the owner held.
+func ownersApart(folders []Folder, loaded []map[string]entry, held map[string]claims, keepHeld bool) []map[string]error {
+	apart := make([]map[string]error, len(loaded))
+	owners := map[string]map[Label][]string{}
+	unread := map[string]bool{}
+
+	for i, files := range loaded {
+		apart[i] = map[string]error{}
+
+		for name, e := range files {
+			if e.err != nil {
+				unread[name] = true
+
+				continue
+			}
+
+			if owners[name] == nil {
+				owners[name] = map[Label][]string{}
+			}
+
+			owners[name][e.scope.Owner] = append(owners[name][e.scope.Owner], filepath.Join(folders[i].Dir, name+".json"))
+		}
+	}
+
+	for i, files := range loaded {
+		for name, e := range files {
+			if e.err != nil {
+				continue
+			}
+
+			h, isHeld := held[name]
+			if e.scope.Owner == h.Owner || len(owners[name]) == 1 && !(isHeld && (keepHeld || unread[name])) {
+				continue
+			}
+
+			own := filepath.Join(folders[i].Dir, name+".json")
+
+			var others []string
+
+			for owner, files := range owners[name] {
+				if owner != e.scope.Owner {
+					others = append(others, fmt.Sprintf("%s=%s in %s", owner.Key, owner.Value, strings.Join(files, ", ")))
+				}
+			}
+
+			sort.Strings(others)
+
+			why := "the scope " + name + " has another owner"
+			if len(others) > 0 {
+				why += " (" + strings.Join(others, "; ") + ")"
+			}
+
+			if _, there := owners[name][h.Owner]; isHeld && !there {
+				why += fmt.Sprintf(", and %s=%s is held for it while its other file, or a scopes folder, can't be read", h.Owner.Key, h.Owner.Value)
+			}
+
+			apart[i][name] = fmt.Errorf("scope file %s: owner: %s: a name is one scope on every listener, with one owner. Give this scope another name, or both files the same owner", own, why)
+		}
+	}
+
+	return apart
 }
 
 // overlaps refuses a scope whose builder's name a scope's prefix covers (its own, or another's): a
@@ -801,19 +972,35 @@ func equalHeld(a, b map[string]claims) bool {
 	return true
 }
 
+// SocketsFailed tells why a listener's scopes' sockets couldn't be opened, at its last scan: Status says so
+// from the next Publish on.
+func (r *Registry) SocketsFailed(listener string, why map[string]string) {
+	r.published.Lock()
+	defer r.published.Unlock()
+
+	told := maps.Clone(r.published.told)
+	if told == nil {
+		told = map[string]map[string]string{}
+	}
+
+	told[listener] = why
+	r.published.told = told
+}
+
 // Publish makes the snapshot in use the one Status answers from. Serve calls it once the sockets are
-// in line with the snapshot, so a scope Status says is loaded has its socket open.
+// in line with the snapshot, so a scope Status says is loaded has its socket open, or SocketError says why
+// not.
 func (r *Registry) Publish() {
 	snap := r.snapshot.Load()
 
 	r.published.Lock()
 	defer r.published.Unlock()
 
-	if snap == nil || snap == r.published.snap {
+	if snap == nil || snap == r.published.snap && maps.EqualFunc(r.published.sockets, r.published.told, maps.Equal[map[string]string]) {
 		return
 	}
 
-	r.published.snap = snap
+	r.published.snap, r.published.sockets = snap, r.published.told
 	close(r.published.next)
 	r.published.next = make(chan struct{})
 }
@@ -848,6 +1035,9 @@ type Status struct {
 	Expires  time.Time
 	OnExpiry string
 	Removing bool
+	// When it's loaded: why its socket couldn't be opened ("" when it's open, closed at its expiry, or its
+	// listener has none)
+	SocketError string
 }
 
 // Status tells a scope's state on a listener, from the last published snapshot, and gives a channel
@@ -866,7 +1056,7 @@ func (r *Registry) Status(listener, name string) (status Status, next <-chan str
 	}
 
 	r.published.Lock()
-	snap, next := r.published.snap, r.published.next
+	snap, next, sockets := r.published.snap, r.published.next, r.published.sockets
 	r.published.Unlock()
 
 	status = Status{Listener: listener, Scope: name, State: "unknown"}
@@ -884,6 +1074,7 @@ func (r *Registry) Status(listener, name string) (status Status, next <-chan str
 		s := view.views[name]
 		status.State, status.FileSHA256 = "loaded", digest
 		status.Expires, status.OnExpiry, status.Removing = s.Expires(), cmp.Or(s.OnExpiry, "refuse"), s.removing
+		status.SocketError = sockets[listener][name]
 	case slices.Contains(snap.reserved, name):
 		status.State, status.FileSHA256, status.Reason = "reserved", digest, view.errors[name].Error()
 	default:

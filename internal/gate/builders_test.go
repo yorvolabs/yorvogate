@@ -119,44 +119,64 @@ func TestABuilderIsNotItsOwn(t *testing.T) {
 	}
 }
 
+// What a builder may not have, each where its inspection has it, and what the refusal says of it.
+var brokenBuilders = map[string]struct {
+	path  string
+	value any
+	words string
+}{
+	"privileged":                   {"HostConfig.Privileged", true, "it's privileged"},
+	"a capability":                 {"HostConfig.CapAdd", []string{"SYS_ADMIN"}, "SYS_ADMIN"},
+	"a device":                     {"HostConfig.Devices", []map[string]any{{"PathOnHost": "/dev/sda", "PathInContainer": "/dev/sda"}}, "devices"},
+	"a GPU":                        {"HostConfig.DeviceRequests", []map[string]any{{"Count": -1}}, "devices"},
+	"device rules":                 {"HostConfig.DeviceCgroupRules", []string{"b 8:* rmw"}, "devices"},
+	"a bind":                       {"HostConfig.Binds", []string{"/:/host"}, `binds the host path "/"`},
+	"a relative bind":              {"HostConfig.Binds", []string{"state:/s", "./x:/host"}, `binds the host path "./x"`},
+	"a bind mount":                 {"HostConfig.Mounts", []map[string]any{{"Type": "bind", "Source": "/", "Target": "/host"}}, `mounts "/" as bind`},
+	"a bind it has":                {"Mounts", []map[string]any{{"Type": "bind", "Source": "/", "Destination": "/host"}}, "a bind mount at /host"},
+	"the host's PIDs":              {"HostConfig.PidMode", "host", "the host's namespaces"},
+	"the host's IPC":               {"HostConfig.IpcMode", "host", "the host's namespaces"},
+	"the host's UTS":               {"HostConfig.UTSMode", "host", "the host's namespaces"},
+	"the host's users":             {"HostConfig.UsernsMode", "host", "the host's namespaces"},
+	"the host's cgroups":           {"HostConfig.CgroupnsMode", "host", "the host's namespaces"},
+	"the host's network":           {"HostConfig.NetworkMode", "host", "the host's namespaces"},
+	"another's PIDs":               {"HostConfig.PidMode", "container:blog-php-1", "joins another container"},
+	"another's volumes":            {"HostConfig.VolumesFrom", []string{"blog-php-1"}, "joins another container"},
+	"another's IPC":                {"HostConfig.IpcMode", "container:blog-php-1", "joins another container"},
+	"another's network":            {"HostConfig.NetworkMode", "container:blog-php-1", "joins another container"},
+	"links":                        {"HostConfig.Links", []string{"/blog-php-1:/buildx_buildkit_jane0/db"}, "it has legacy links"},
+	"another runtime":              {"HostConfig.Runtime", "runsc-host", "it runs under runsc-host, which isn't Docker's default runtime"},
+	"an annotation":                {"HostConfig.Annotations", map[string]string{"io.example.devices": "all"}, "it has annotations for its runtime"},
+	"another's cgroup":             {"HostConfig.Cgroup", "container:blog-php-1", "another container's cgroup"},
+	"a port":                       {"HostConfig.PortBindings", map[string]any{"1234/tcp": []map[string]any{{"HostPort": "1234"}}}, "publishes ports"},
+	"every port":                   {"HostConfig.PublishAllPorts", true, "publishes ports"},
+	"a kernel parameter":           {"HostConfig.Sysctls", map[string]string{"kernel.x": "1"}, "Sysctls"},
+	"root":                         {"Config.User", "0", "runs as root"},
+	"root by name":                 {"Config.User", "root:root", "runs as root"},
+	"no user":                      {"Config.User", "", "runs as root"},
+	"root, two zeros":              {"Config.User", "00", "may run as root"},
+	"root, signed":                 {"Config.User", "+0", "may run as root"},
+	"root, minus":                  {"Config.User", "-0", "may run as root"},
+	"root, zeros and a group":      {"Config.User", "0000:0", "may run as root"},
+	"root, after a space":          {"Config.User", " 00", "may run as root"},
+	"a user after a space":         {"Config.User", " 1000", "may run as root"},
+	"a signed user":                {"Config.User", "+1000", "may run as root"},
+	"a name":                       {"Config.User", "toor", "may run as root"},
+	"no user, a group":             {"Config.User", ":1000", "runs as root"},
+	"one over 31 bits":             {"Config.User", "2147483648", "may run as root"},
+	"one that wraps to 0":          {"Config.User", "4294967296", "may run as root"},
+	"a profile not listed":         {"HostConfig.SecurityOpt", []string{"apparmor=docker-default-loose"}, "apparmor=docker-default-loose"},
+	"no AppArmor, not listed":      {"HostConfig.SecurityOpt", []string{"apparmor=unconfined"}, "apparmor=unconfined"},
+	"an SELinux label":             {"HostConfig.SecurityOpt", []string{"label=disable"}, "label=disable"},
+	"a seccomp profile of its own": {"HostConfig.SecurityOpt", []string{"seccomp=/x.json"}, "seccomp=/x.json"},
+	"no-new-privileges, bare":      {"HostConfig.SecurityOpt", []string{"no-new-privileges"}, `"no-new-privileges" isn't allowed`},
+	"no-new-privileges true":       {"HostConfig.SecurityOpt", []string{"no-new-privileges=true"}, `"no-new-privileges=true" isn't allowed`},
+}
+
 // A builder is used only while it's configured as a builder must be: each property that fails is
 // named, and nothing reaches Docker.
 func TestABuildersConfiguration(t *testing.T) {
-	for name, c := range map[string]struct {
-		path  string
-		value any
-		words string
-	}{
-		"privileged":                   {"HostConfig.Privileged", true, "it's privileged"},
-		"a capability":                 {"HostConfig.CapAdd", []string{"SYS_ADMIN"}, "SYS_ADMIN"},
-		"a device":                     {"HostConfig.Devices", []map[string]any{{"PathOnHost": "/dev/sda", "PathInContainer": "/dev/sda"}}, "devices"},
-		"a GPU":                        {"HostConfig.DeviceRequests", []map[string]any{{"Count": -1}}, "devices"},
-		"device rules":                 {"HostConfig.DeviceCgroupRules", []string{"b 8:* rmw"}, "devices"},
-		"a bind":                       {"HostConfig.Binds", []string{"/:/host"}, `binds the host path "/"`},
-		"a relative bind":              {"HostConfig.Binds", []string{"state:/s", "./x:/host"}, `binds the host path "./x"`},
-		"a bind mount":                 {"HostConfig.Mounts", []map[string]any{{"Type": "bind", "Source": "/", "Target": "/host"}}, `mounts "/" as bind`},
-		"a bind it has":                {"Mounts", []map[string]any{{"Type": "bind", "Source": "/", "Destination": "/host"}}, "a bind mount at /host"},
-		"the host's PIDs":              {"HostConfig.PidMode", "host", "the host's namespaces"},
-		"the host's IPC":               {"HostConfig.IpcMode", "host", "the host's namespaces"},
-		"the host's UTS":               {"HostConfig.UTSMode", "host", "the host's namespaces"},
-		"the host's users":             {"HostConfig.UsernsMode", "host", "the host's namespaces"},
-		"the host's cgroups":           {"HostConfig.CgroupnsMode", "host", "the host's namespaces"},
-		"the host's network":           {"HostConfig.NetworkMode", "host", "the host's namespaces"},
-		"another's PIDs":               {"HostConfig.PidMode", "container:blog-php-1", "joins another container"},
-		"another's volumes":            {"HostConfig.VolumesFrom", []string{"blog-php-1"}, "joins another container"},
-		"a port":                       {"HostConfig.PortBindings", map[string]any{"1234/tcp": []map[string]any{{"HostPort": "1234"}}}, "publishes ports"},
-		"every port":                   {"HostConfig.PublishAllPorts", true, "publishes ports"},
-		"a kernel parameter":           {"HostConfig.Sysctls", map[string]string{"kernel.x": "1"}, "Sysctls"},
-		"root":                         {"Config.User", "0", "runs as root"},
-		"root by name":                 {"Config.User", "root:root", "runs as root"},
-		"no user":                      {"Config.User", "", "runs as root"},
-		"a profile not listed":         {"HostConfig.SecurityOpt", []string{"apparmor=docker-default-loose"}, "apparmor=docker-default-loose"},
-		"no AppArmor, not listed":      {"HostConfig.SecurityOpt", []string{"apparmor=unconfined"}, "apparmor=unconfined"},
-		"an SELinux label":             {"HostConfig.SecurityOpt", []string{"label=disable"}, "label=disable"},
-		"a seccomp profile of its own": {"HostConfig.SecurityOpt", []string{"seccomp=/x.json"}, "seccomp=/x.json"},
-		"no-new-privileges, bare":      {"HostConfig.SecurityOpt", []string{"no-new-privileges"}, `"no-new-privileges" isn't allowed`},
-		"no-new-privileges true":       {"HostConfig.SecurityOpt", []string{"no-new-privileges=true"}, `"no-new-privileges=true" isn't allowed`},
-	} {
+	for name, c := range brokenBuilders {
 		d := startDocker(t)
 		server := gate(t, d, "sites")
 		d.setBuilder(c.path, c.value)
@@ -201,6 +221,36 @@ func TestABuildersConfiguration(t *testing.T) {
 
 		if status, answer := send(t, gate(t, d, "sites"), "POST", "/v1.56/containers/buildx_buildkit_jane0/exec", dialStdioExec, asJane); status != http.StatusOK {
 			t.Errorf("%v: %d %s", options, status, answer)
+		}
+	}
+}
+
+// A builder's user is a number, with or without a group.
+func TestABuildersUserIsANumber(t *testing.T) {
+	for _, user := range []string{"1", "1000", "1000:1000", "1000:0", "2147483647", "01000"} {
+		d := startDocker(t)
+		server := gate(t, d, "sites")
+		d.setBuilder("Config.User", user)
+
+		if status, answer := send(t, server, "GET", "/v1.56/containers/buildx_buildkit_jane0/json", "", asJane); status != http.StatusOK {
+			t.Errorf("%q: %d %s", user, status, answer)
+		}
+	}
+}
+
+// A builder runs under Docker's default runtime, or one of the listener's.
+func TestABuildersRuntime(t *testing.T) {
+	d := startDocker(t)
+
+	for _, c := range []struct {
+		listener, runtime string
+		want              int
+	}{{"sites", "runc", http.StatusOK}, {"sites", "", http.StatusOK}, {"sites", "runsc", http.StatusForbidden}, {"logs", "runsc", http.StatusOK}} {
+		d.setBuilder("HostConfig.Runtime", c.runtime)
+		d.setBuilder("HostConfig.SecurityOpt", nil)
+
+		if status, answer := send(t, gate(t, d, c.listener), "POST", "/v1.56/containers/buildx_buildkit_jane0/exec", dialStdioExec, asJane); status != c.want {
+			t.Errorf("%s, %q: %d %s", c.listener, c.runtime, status, answer)
 		}
 	}
 }

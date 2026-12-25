@@ -53,6 +53,7 @@ type process struct {
 	endRemovals context.CancelFunc
 	// What report last logged, so each thing is logged once
 	reported map[string]string
+	egress   *egressReport
 
 	// Listeners with an address (trusted and scoped), by name; socket-bound ones (scoped: they
 	// never change while serving)
@@ -96,6 +97,10 @@ func serve(ctx context.Context, path string, log *slog.Logger) error {
 		return err
 	}
 
+	if err := gate.CheckSocketFolders(c); err != nil {
+		return err
+	}
+
 	if err := gate.CheckWebhooks(c); err != nil {
 		return err
 	}
@@ -108,12 +113,25 @@ func serve(ctx context.Context, path string, log *slog.Logger) error {
 		log.Warn("configuration", "warning", d)
 	}
 
+	for _, w := range writableWarnings(path, c) {
+		log.Warn("configuration", "warning", w)
+	}
+
 	p := &process{
 		path: path, log: log, live: gate.NewLive(c, digest(content)),
 		registry: registry, certificates: certificates, reported: map[string]string{},
 		docker: gate.NewDocker(c.UpstreamSocket()), served: map[string]*served{}, failed: make(chan error, len(c.Listeners)+1),
 	}
-	report(c, registry, p.reported, p.docker, log)
+	report(c, registry, p.reported, log)
+
+	// What asks Docker about the scopes runs apart from the loop below, which revokes, reloads and stops
+	p.egress = newEgressReport(p.docker, log)
+	p.egress.scanned(c, registry)
+
+	asking, stopAsking := context.WithCancel(context.Background())
+	defer stopAsking()
+
+	go p.egress.run(asking)
 
 	// SIGHUP reloads; it's taken before any socket is made, so it never stops the process. Those
 	// that come during a reload make one more after it (the channel holds one).
@@ -153,6 +171,9 @@ func serve(ctx context.Context, path string, log *slog.Logger) error {
 		p.approvals.LogApprovals(log, p.metrics)
 		// Each new ask posted to its listener's webhook, by the configuration in effect
 		p.approvals.PostTo(p.live)
+		// What an ask is made under, before the first request
+		p.approvals.Retain(c)
+		p.approvals.RetainScopes(registry)
 	}
 
 	for _, l := range c.Listeners {
@@ -173,7 +194,7 @@ func serve(ctx context.Context, path string, log *slog.Logger) error {
 		}
 
 		// A unix socket's peer is read as each connection is accepted: who answers an ask
-		p.admin = gate.NewServer(gate.Admin(p.live, p.metrics, p.defaults, registry, p.spool, p.approvals))
+		p.admin = gate.NewAdminServer(gate.Admin(p.live, p.metrics, p.defaults, registry, p.spool, p.approvals), log.With("listener", "admin"))
 
 		go func() {
 			if err := p.admin.Serve(gate.LimitListener(listener, gate.MaxConnections)); !errors.Is(err, http.ErrServerClosed) {
@@ -186,6 +207,7 @@ func serve(ctx context.Context, path string, log *slog.Logger) error {
 
 	// Every listener is up, its scopes' sockets open: what the scope-status read answers from. A
 	// removal left unfinished, or due while YorvoGate was stopped, starts now.
+	p.scanned()
 	p.startRemovals()
 	registry.Publish()
 
@@ -302,10 +324,9 @@ func (p *process) openOn(l config.Listener, raw net.Listener) error {
 		g.UseTLS(files)
 	}
 
-	server := gate.NewServer(g)
+	// What the server itself says (a TLS handshake that failed: another CA, no certificate) too
+	server := gate.NewServer(g, p.log.With("listener", l.Name))
 	server.BaseContext = tracked.Context
-	// What the server itself says (a TLS handshake that failed: another CA, no certificate)
-	server.ErrorLog = slog.NewLogLogger(p.log.With("listener", l.Name).Handler(), slog.LevelInfo)
 	p.served[l.Name] = &served{gate: g, server: server, listener: tracked}
 
 	go func() {
@@ -334,6 +355,7 @@ func (p *process) end(name, why string) {
 
 	s.listener.Drain(now, s.gate, why)
 	_ = s.server.Close()
+	s.gate.Release()
 }
 
 // reload reads the configuration file again and, when it's another than the one in effect and valid
@@ -529,6 +551,10 @@ func (p *process) validate(running *config.Config, content []byte) (*config.Conf
 		return nil, config.Reload{}, err
 	}
 
+	if err := gate.CheckSocketFolders(next); err != nil {
+		return nil, config.Reload{}, err
+	}
+
 	if err := gate.CheckWebhooks(next); err != nil {
 		return nil, config.Reload{}, err
 	}
@@ -547,17 +573,10 @@ func (p *process) refused(sha string, err error) {
 // line with the files, then publishes the snapshot to the scope-status read. What fails is logged
 // and tried again at the next scan: one scope's socket doesn't stop the others'.
 func (p *process) scan() {
-	if err := p.registry.Reload(); err != nil {
-		p.log.Error("scope files", "error", err)
-	}
+	p.revoke()
 
-	p.certificates.Reload()
-
-	report(p.live.Load().Config, p.registry, p.reported, p.docker, p.log)
-
-	for _, name := range slices.Sorted(maps.Keys(p.served)) {
-		p.served[name].gate.Revoke()
-	}
+	report(p.live.Load().Config, p.registry, p.reported, p.log)
+	p.egress.scanned(p.live.Load().Config, p.registry)
 
 	for _, s := range p.bound {
 		if err := s.Scan(); err != nil {
@@ -565,8 +584,45 @@ func (p *process) scan() {
 		}
 	}
 
+	p.scanned()
 	p.startRemovals()
 	p.registry.Publish()
+}
+
+// revoke reads the scope files again, and ends what their scopes may no longer have: requests, streams,
+// asks. It opens nothing and starts nothing, so it's all a scan does while the process stops.
+func (p *process) revoke() {
+	if err := p.registry.Reload(); err != nil {
+		p.log.Error("scope files", "error", err)
+	}
+
+	if p.approvals != nil {
+		p.approvals.RetainScopes(p.registry)
+	}
+
+	p.certificates.Reload()
+
+	for _, name := range slices.Sorted(maps.Keys(p.served)) {
+		p.served[name].gate.Revoke()
+	}
+}
+
+// scanned tells readiness and the metrics what the scan left not working.
+func (p *process) scanned() {
+	failing := map[string][]string{}
+
+	for _, s := range p.bound {
+		listener, scopes := s.Failing()
+		failing[listener] = scopes
+	}
+
+	// An earlier release's file, replaced at an upgrade, is no fault (report says it once)
+	state := p.registry.StateProblem()
+	if scope.OnlyOlderState(state) {
+		state = nil
+	}
+
+	p.live.Scanned(state, failing)
 }
 
 // drain stops the process: readiness fails, every listener stops accepting at once (a unix
@@ -609,7 +665,16 @@ func (p *process) drain() {
 		wg.Go(func() { s.Drain(waiting, "shutdown") })
 	}
 
-	wg.Wait()
+	drained := make(chan struct{})
+
+	go func() {
+		wg.Wait()
+		// No request is left to send another create: those whose clients went have the grace too
+		p.upstream.Drain(waiting)
+		close(drained)
+	}()
+
+	p.revokeUntil(drained)
 
 	if p.admin != nil {
 		closing, done := context.WithTimeout(context.Background(), time.Second)
@@ -619,6 +684,37 @@ func (p *process) drain() {
 	}
 
 	p.log.Info("stopped")
+}
+
+// revokeUntil goes on ending what scopes may no longer have while the process stops, at each scan and
+// each expiry: a stream doesn't outlast its scope for the grace.
+func (p *process) revokeUntil(drained <-chan struct{}) {
+	ticker := time.NewTicker(scanInterval)
+	defer ticker.Stop()
+
+	expiry := time.NewTimer(time.Hour)
+	defer expiry.Stop()
+
+	for {
+		if next := p.registry.NextExpiry(time.Now()); !next.IsZero() {
+			expiry.Reset(time.Until(next))
+		}
+
+		select {
+		case <-drained:
+			return
+		case <-ticker.C:
+		case <-expiry.C:
+		}
+
+		p.revoke()
+
+		for _, s := range p.bound {
+			if err := s.Scan(); err != nil {
+				p.log.Error("scope sockets", "error", err)
+			}
+		}
+	}
 }
 
 // startRemovals starts the removals due: expired scopes that ask for it have their objects removed,
@@ -652,6 +748,8 @@ func (p *process) close() {
 	for _, s := range p.bound {
 		s.Drain(now, "shutdown")
 	}
+
+	p.upstream.Drain(now)
 
 	if p.admin != nil {
 		_ = p.admin.Close()

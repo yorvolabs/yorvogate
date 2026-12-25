@@ -43,7 +43,7 @@ func unixGate(t *testing.T, d *docker, uids string) (string, *Gate, string) {
 		t.Fatal(err)
 	}
 
-	server := NewServer(g)
+	server := NewServer(g, nil)
 	// Wrapped as serve wraps it: Listen's limit, then the listener's
 	go func() { _ = server.Serve(LimitListener(raw, MaxConnections)) }()
 	t.Cleanup(func() { _ = server.Close() })

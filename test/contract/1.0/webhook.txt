@@ -1,0 +1,13 @@
+# A webhook's post as 1.0 sends it, but for its body, which schemas/yorvogate-webhook.v1.schema.json
+# describes. {version} is the build's. {hmac} is the HMAC-SHA256 of the body as it's sent, lowercase hex, its
+# key secret_file's bytes without the white space at their end. Every 1.x sends the same; headers may be
+# added. Never edited in 1.x.
+method POST
+header Content-Type: application/json
+header User-Agent: yorvogate/{version}
+header X-YorvoGate-Signature: sha256={hmac}
+# How often an ask is posted, whatever is answered, and whether a redirect is followed
+posts 1
+redirect no
+# The shortest key taken, in bytes
+key 32

@@ -116,7 +116,7 @@ func memory(o options, d *http.Client, loaded time.Duration) (*Memory, error) {
 
 	clients := make([]*http.Client, imagesScopes)
 	for s := range clients {
-		clients[s] = tokenClient(g.tcp, scopeName(s))
+		clients[s] = tokenClient(g.tcp, "t"+scopeName(s))
 	}
 
 	// One list each first: the connections open, and the gate warm

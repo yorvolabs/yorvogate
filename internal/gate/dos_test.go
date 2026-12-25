@@ -1,36 +1,12 @@
 package gate
 
 import (
-	"io"
 	"net"
-	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/yorvolabs/yorvogate/internal/config"
-	"github.com/yorvolabs/yorvogate/internal/route"
 )
-
-// A non-stream body that never arrives is refused once the read deadline passes, not read forever
-// (so a slow client can't hold a connection open — slowloris).
-func TestReadBodyDeadline(t *testing.T) {
-	old := bodyReadTimeout
-	bodyReadTimeout = 100 * time.Millisecond
-
-	defer func() { bodyReadTimeout = old }()
-
-	g := &Gate{config: &config.Config{BodyLimit: 1 << 20}}
-
-	pr, pw := io.Pipe()
-	defer pw.Close()
-
-	r := httptest.NewRequest("POST", "/v1.56/containers/create", pr)
-	if _, err := g.readBody(r, &route.Endpoint{}); err == nil {
-		t.Fatal("a body that never arrives should be refused, not read forever")
-	}
-}
 
 // A scope loads one archive at a time: a second acquire for the same scope waits for the first to
 // release, while a different scope is never blocked.

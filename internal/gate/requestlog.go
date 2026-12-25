@@ -7,14 +7,12 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
-	"strings"
 	"time"
 )
 
 // Each request's log line says which request it is (request_id, also answered as X-Request-Id),
 // where it came from (source), and how long the gate took to decide (decision_ms). Values a client
-// chose are cut short (cut): JSON escapes them, so a line can't be split or forged, and cutting keeps
-// one from being huge.
+// chose are made safe to show, and cut short (Shown).
 
 // LogVersion is the log line's format (schemas/yorvogate-log.v1.schema.json): open for added
 // fields within a version, as answers are.
@@ -35,16 +33,8 @@ func newRequestID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// cut shortens a value a client chose to n bytes, marking that it was cut, with its line breaks
-// written as \r and \n. The JSON log escapes them already; written out, they stay visible in a log
-// read as text, and code scanning sees the value made safe.
-func cut(s string, n int) string {
-	if len(s) > n {
-		s = s[:n] + "…"
-	}
-
-	return strings.ReplaceAll(strings.ReplaceAll(s, "\r", `\r`), "\n", `\n`)
-}
+// cut is a value a client chose made safe to show, in n bytes.
+func cut(s string, n int) string { return Shown(s, n) }
 
 // source is where a request came from: its TCP peer's address, or on a unix socket the peer's user.
 func source(r *http.Request) string {
@@ -81,7 +71,7 @@ func sinceStart(ctx context.Context) time.Duration {
 // requestFields start a request's log line, and give its ID.
 func requestFields(r *http.Request) (string, []any) {
 	id := newRequestID()
-	fields := []any{"log_version", LogVersion, "request_id", id, "source", source(r), "method", cut(r.Method, 256), "path", cut(r.URL.EscapedPath(), 256)}
+	fields := []any{"log_version", LogVersion, "request_id", id, "source", source(r), "method", cut(r.Method, 256), "path", loggedPath(r.URL.EscapedPath())}
 
 	if theirs := r.Header.Get(RequestIDHeader); clientRequestID.MatchString(theirs) {
 		fields = append(fields, "client_request_id", cut(theirs, 64))

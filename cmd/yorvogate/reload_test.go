@@ -140,9 +140,9 @@ func fakeDocker(t *testing.T, dir string) string {
 			_ = rw.Flush()
 			_, _ = io.Copy(conn, rw)
 			_ = conn.Close()
-		case strings.HasSuffix(r.URL.Path, "/containers/c1/json"):
+		case strings.HasSuffix(r.URL.Path, "/containers/site-web-1/json"):
 			// A container of scope site's
-			_, _ = w.Write([]byte(`{"Id": "c1c1c1c1c1c1", "Name": "/site-web-1", "Config": {"Labels": {"com.docker.compose.project": "site"}}, "HostConfig": {"MaskedPaths": ["/proc/kcore"], "ReadonlyPaths": ["/proc/sys"]}}`))
+			_, _ = w.Write([]byte(`{"Id": "c1c1c1c1c1c1", "Name": "/site-web-1", "Config": {"Labels": {"com.docker.compose.project": "site"}}, "HostConfig": {"MaskedPaths": ["/proc/acpi", "/proc/asound", "/proc/kcore", "/proc/keys", "/proc/latency_stats", "/proc/sched_debug", "/proc/scsi", "/proc/timer_list", "/proc/timer_stats", "/sys/firmware"], "ReadonlyPaths": ["/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"]}}`))
 		case strings.HasSuffix(r.URL.Path, "/containers/json"):
 			_, _ = w.Write([]byte(`[]`))
 		case strings.HasSuffix(r.URL.Path, "/networks"):
@@ -236,7 +236,7 @@ func status(t *testing.T, c *http.Client, path string) (int, string) {
 func attach(t *testing.T, conn net.Conn) *bufio.Reader {
 	t.Helper()
 
-	_, _ = conn.Write([]byte("POST /v1.56/containers/c1/attach?stream=1&stdin=1&stdout=1 HTTP/1.1\r\nHost: docker\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n"))
+	_, _ = conn.Write([]byte("POST /v1.56/containers/site-web-1/attach?stream=1&stdin=1&stdout=1 HTTP/1.1\r\nHost: docker\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n"))
 	reader := bufio.NewReader(conn)
 
 	res, err := http.ReadResponse(reader, nil)
@@ -657,7 +657,7 @@ func TestAStopClosesEveryListenersStreams(t *testing.T) {
 	socketReader := attach(t, onSocket)
 
 	onTokens := dialUnix(t, tenants)
-	_, _ = onTokens.Write([]byte("POST /v1.56/containers/c1/attach?stream=1&stdin=1&stdout=1 HTTP/1.1\r\nHost: docker\r\nX-Yorvogate-Scope: site\r\nX-Yorvogate-Token: the-token\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n"))
+	_, _ = onTokens.Write([]byte("POST /v1.56/containers/site-web-1/attach?stream=1&stdin=1&stdout=1 HTTP/1.1\r\nHost: docker\r\nX-Yorvogate-Scope: site\r\nX-Yorvogate-Token: the-token\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n"))
 	tokenReader := bufio.NewReader(onTokens)
 
 	if res, err := http.ReadResponse(tokenReader, nil); err != nil || res.StatusCode != http.StatusSwitchingProtocols {

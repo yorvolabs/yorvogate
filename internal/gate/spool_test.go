@@ -4,8 +4,10 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -268,8 +270,9 @@ func TestLoadEntryBomb(t *testing.T) {
 	t.Logf("%d KiB allocated", bytes>>10)
 }
 
-// Loads run a few at a time across every scope, not one per scope: past spool.loads, a load waits
-// a bounded time, then is told to retry. A waiting load has read nothing. The archive spools to the
+// Loads are checked and forwarded a few at a time across every scope (spool.loads), and an upload, however
+// slow, holds none of those turns: another scope's load runs beside it. A scope has one load at a time: its
+// next waits a bounded time, having read nothing, then is told to retry. The archive spools to the
 // configured folder, never to TMPDIR.
 func TestLoadsAtOnce(t *testing.T) {
 	d := startDocker(t)
@@ -306,9 +309,13 @@ func TestLoadsAtOnce(t *testing.T) {
 		t.Errorf("TMPDIR holds %v", got)
 	}
 
-	blogs := wait(t, loadFrom(t, server, asBlog, bytes.NewReader(padded(t, 1024))))
-	if blogs.status != http.StatusServiceUnavailable || !strings.Contains(blogs.body, "too many image loads at once") || blogs.header.Get("Retry-After") == "" {
-		t.Errorf("blog's load while jane's runs: %d %v %s", blogs.status, blogs.header, blogs.body)
+	if a := wait(t, loadFrom(t, server, asBlog, bytes.NewReader(padded(t, 1024)))); a.status != http.StatusOK {
+		t.Errorf("blog's load while jane's arrives: %d %s", a.status, a.body)
+	}
+
+	second := wait(t, loadFrom(t, server, asJane, bytes.NewReader(padded(t, 1024))))
+	if second.status != http.StatusServiceUnavailable || !strings.Contains(second.body, "too many image loads at once") || second.header.Get("Retry-After") == "" {
+		t.Errorf("jane's second load: %d %v %s", second.status, second.header, second.body)
 	}
 
 	if _, err := pw.Write(archive[1024:]); err != nil {
@@ -354,20 +361,20 @@ func TestLoadSpoolBudget(t *testing.T) {
 	pr, pw := io.Pipe()
 	janes := loadFrom(t, server, asJane, pr)
 
-	// Jane's first 900 KiB, chunked, until the gate holds them all of the budget (onReserve: the
+	// Jane's first 700 KiB (under half of the budget), chunked, until the gate holds them all of the budget (onReserve: the
 	// bytes may still be on their way when the pipe's write returns)
-	go func() { _, _ = pw.Write(big[:900<<10]) }()
+	go func() { _, _ = pw.Write(big[:700<<10]) }()
 	started(t, spooling)
 
-	for held := int64(0); held < 900<<10; {
+	for held := int64(0); held < 700<<10; {
 		select {
 		case held = <-reserved:
 		case <-time.After(5 * time.Second):
-			t.Fatalf("jane holds %d bytes of the budget, want 900 KiB", held)
+			t.Fatalf("jane holds %d bytes of the budget, want 700 KiB", held)
 		}
 	}
 
-	// Blog's, chunked too: it can't reserve past the budget while jane's holds 900 KiB.
+	// Blog's, chunked too: it can't reserve past the budget while jane's holds 700 KiB.
 	bpr, bpw := io.Pipe()
 	blogs := loadFrom(t, server, asBlog, bpr)
 	go func() { _, _ = bpw.Write(big); _ = bpw.Close() }()
@@ -378,7 +385,7 @@ func TestLoadSpoolBudget(t *testing.T) {
 		t.Errorf("blog's load past the budget: %d %v %s", b.status, b.header, b.body)
 	}
 
-	if _, err := pw.Write(big[900<<10:]); err != nil {
+	if _, err := pw.Write(big[700<<10:]); err != nil {
 		t.Fatal(err)
 	}
 	_ = pw.Close()
@@ -531,5 +538,252 @@ func TestLoadSlowButSteady(t *testing.T) {
 
 	if a := wait(t, steady); a.status != http.StatusOK {
 		t.Errorf("a slow, steady upload: %d %s", a.status, a.body)
+	}
+}
+
+// spoolHeld waits until a scope's load holds n bytes of the budget. It gives what to call when done.
+func spoolHeld(scope string) (wait func(t *testing.T, n int64), done func()) {
+	reserved := make(chan int64, 1024)
+	reservedHook.Store(ptr(func(of string, held int64) {
+		if of == scope {
+			select {
+			case reserved <- held:
+			default:
+			}
+		}
+	}))
+
+	return func(t *testing.T, n int64) {
+		t.Helper()
+
+		for held := int64(0); held < n; {
+			select {
+			case held = <-reserved:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("%s holds %d bytes of the budget, want %d", scope, held, n)
+			}
+		}
+	}, func() { reservedHook.Store(nil) }
+}
+
+// Bytes are taken as they come, never for what's announced: a load that says it's as large as the spool,
+// and sends a byte, takes a byte from the others.
+func TestAnAnnouncedSizeTakesNothing(t *testing.T) {
+	d := startDocker(t)
+	server, _ := spoolGate(t, d, "  limit: 1048576\n  loads: 1")
+
+	held, done := spoolHeld("jane")
+	defer done()
+
+	pr, pw := io.Pipe()
+	req, _ := http.NewRequest("POST", server.URL+"/v1.56/images/load", pr)
+	req.ContentLength = 1 << 20
+
+	for k, v := range asJane {
+		req.Header.Set(k, v)
+	}
+
+	ended := make(chan struct{})
+
+	go func() {
+		defer close(ended)
+
+		if res, err := server.Client().Do(req); err == nil {
+			_ = res.Body.Close()
+		}
+	}()
+
+	_, _ = pw.Write([]byte("x"))
+	held(t, 1)
+
+	if a := wait(t, loadFrom(t, server, asBlog, bytes.NewReader(padded(t, 900<<10)))); a.status != http.StatusOK {
+		t.Errorf("blog's load: %d %s", a.status, a.body)
+	}
+
+	_ = pw.CloseWithError(io.ErrUnexpectedEOF)
+	<-ended
+}
+
+// An upload that holds over half of the spool ends when another scope's load doesn't fit, and is told to
+// retry; the other's goes on.
+func TestALargeUploadMakesRoom(t *testing.T) {
+	d := startDocker(t)
+	server, dir := spoolGate(t, d, "  limit: 1572864\n  loads: 1")
+
+	unspooled := make(chan string, 16)
+	unspooledHook.Store(ptr(func(scope string) { unspooled <- scope }))
+	defer unspooledHook.Store(nil)
+
+	held, done := spoolHeld("jane")
+	defer done()
+
+	pr, pw := io.Pipe()
+	defer pw.Close()
+
+	janes := loadFrom(t, server, asJane, pr)
+	go func() { _, _ = pw.Write(padded(t, 1400<<10)[:1200<<10]) }()
+	held(t, 1200<<10)
+
+	if a := wait(t, loadFrom(t, server, asBlog, bytes.NewReader(padded(t, 1000<<10)))); a.status != http.StatusOK {
+		t.Errorf("blog's load: %d %s", a.status, a.body)
+	}
+
+	a := wait(t, janes)
+	if a.status != http.StatusServiceUnavailable || !strings.Contains(a.body, `"load.spool-full"`) || !strings.Contains(a.body, "held over half of it") || a.header.Get("Retry-After") == "" {
+		t.Errorf("jane's: %d %v %s", a.status, a.header, a.body)
+	}
+
+	emptied(t, dir, unspooled)
+}
+
+// Only an upload makes room, never a load whose archive is in, and never for its own scope's.
+func TestOnlyAnUploadMakesRoom(t *testing.T) {
+	defer func(w time.Duration) { makeRoom = w }(makeRoom)
+	makeRoom = 50 * time.Millisecond
+
+	for name, c := range map[string]struct {
+		scope string
+		held  int64
+		in    bool
+		ended bool
+	}{
+		"an upload over half":        {"a", 60, false, true},
+		"an upload of half":          {"a", 50, false, false},
+		"a load all in":              {"a", 60, true, false},
+		"its own scope's, elsewhere": {"b", 60, false, false},
+	} {
+		s := &Spool{uploading: map[*reservation]struct{}{}, freed: make(chan struct{})}
+		large, own := &reservation{spool: s, scope: c.scope, limit: 100}, &reservation{spool: s, scope: "b", limit: 100}
+		ended := false
+		large.uploads(func() { ended = true })
+
+		if err := large.reserve(c.held); err != nil {
+			t.Fatal(err)
+		}
+
+		if c.in {
+			if err := large.uploaded(); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		var r *refusal
+		if err := own.reserve(60); !asRefusal(err, &r) || r.code != CodeLoadSpoolFull || ended != c.ended {
+			t.Errorf("%s: %v, ended %v", name, err, ended)
+		}
+
+		// Ended as its last byte came: refused all the same
+		if err := large.uploaded(); !c.in && (err != nil) != c.ended {
+			t.Errorf("%s: uploaded: %v", name, err)
+		}
+	}
+}
+
+// A load alone may have the whole spool, to the byte.
+func TestALoadOfTheWholeSpool(t *testing.T) {
+	d := startDocker(t)
+	server, _ := spoolGate(t, d, "  limit: 1048576")
+
+	whole := padded(t, 1<<20-4096)
+	whole = append(whole, make([]byte, 1<<20-len(whole))...)
+
+	if a := wait(t, loadFrom(t, server, asJane, bytes.NewReader(whole))); a.status != http.StatusOK {
+		t.Errorf("%d bytes: %d %s", len(whole), a.status, a.body)
+	}
+
+	if a := wait(t, loadFrom(t, server, asJane, bytes.NewReader(append(whole, 0)))); a.status != http.StatusRequestEntityTooLarge {
+		t.Errorf("one more: %d %s", a.status, a.body)
+	}
+}
+
+// A byte now and then isn't silence, but it's too slow: the upload ends.
+func TestLoadTrickle(t *testing.T) {
+	d := startDocker(t)
+	server, dir := spoolGate(t, d, "")
+
+	window, least := loadWindow, loadLeast
+	loadWindow, loadLeast = 300*time.Millisecond, 1000
+
+	defer func() { loadWindow, loadLeast = window, least }()
+
+	unspooled := make(chan string, 16)
+	unspooledHook.Store(ptr(func(scope string) { unspooled <- scope }))
+	defer unspooledHook.Store(nil)
+
+	trickle := func(each int) answered {
+		body := padded(t, 8<<10)
+		pr, pw := io.Pipe()
+		done := loadFrom(t, server, asJane, pr)
+
+		go func() {
+			for i := 0; i < len(body); i += each {
+				if _, err := pw.Write(body[i:min(i+each, len(body))]); err != nil {
+					return
+				}
+
+				time.Sleep(50 * time.Millisecond)
+			}
+
+			_ = pw.Close()
+		}()
+
+		a := wait(t, done)
+		_ = pr.Close()
+
+		return a
+	}
+
+	if a := trickle(10); a.status != http.StatusBadRequest || !strings.Contains(a.body, `"load.stalled"`) || !strings.Contains(a.body, "too slowly") {
+		t.Errorf("200 bytes a second: %d %s", a.status, a.body)
+	}
+
+	if a := trickle(1000); a.status != http.StatusOK {
+		t.Errorf("20,000 bytes a second: %d %s", a.status, a.body)
+	}
+
+	emptied(t, dir, unspooled)
+}
+
+// An archive's check ends when its client goes, and with it its turn.
+func TestACheckEndsWithItsClient(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	bounds := archiveBounds{unpacked: 1 << 30, ctx: ctx}
+	content := padded(t, 1<<20)
+
+	if _, _, err := archiveNames(bytes.NewReader(content), bounds); err != nil {
+		t.Fatalf("its client there: %v", err)
+	}
+
+	cancel()
+
+	if _, _, err := archiveNames(bytes.NewReader(content), bounds); !errors.Is(err, context.Canceled) {
+		t.Errorf("its client gone: %v", err)
+	}
+}
+
+// A read is ended at once, on a connection that takes a deadline or by closing one that doesn't.
+func TestAReadIsEnded(t *testing.T) {
+	pr, _ := io.Pipe()
+	s := newStalled(pr, pr.Close, nil)
+	read := make(chan error, 1)
+
+	go func() {
+		_, err := s.Read(make([]byte, 1))
+		read <- err
+	}()
+
+	s.end()
+
+	select {
+	case err := <-read:
+		if !errors.Is(err, errEnded) {
+			t.Errorf("%v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the read goes on")
+	}
+
+	if _, err := s.Read(make([]byte, 1)); !errors.Is(err, errEnded) {
+		t.Errorf("a later read: %v", err)
 	}
 }

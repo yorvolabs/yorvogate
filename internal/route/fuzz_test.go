@@ -1,8 +1,11 @@
-package route
+package route_test
 
 import (
 	"strings"
 	"testing"
+
+	"github.com/yorvolabs/yorvogate/internal/config"
+	"github.com/yorvolabs/yorvogate/internal/route"
 )
 
 // FuzzParse: whatever path comes, an accepted one is canonical, has a known version (or is /_ping),
@@ -12,13 +15,13 @@ func FuzzParse(f *testing.F) {
 		{"GET", "/_ping"}, {"GET", "/v1.56/containers/json"}, {"POST", "/v1.56/containers/create"},
 		{"GET", "/v1.56/images/quire-sites/jane/php-prod/json"}, {"DELETE", "/v1.56/images/a/b:c@sha256:x"},
 		{"GET", "/v1.56/containers/../json"}, {"GET", "/v1.56//json"}, {"GET", "/v1.56/containers%2Fjson"},
-		{"POST", "/v1.56/exec/x/start"}, {"GET", "/v1.57/version"}, {"GET", "/version"},
+		{"POST", "/v1.56/exec/x/start"}, {"GET", "/v1.57/version"}, {"GET", "/v1.58/version"}, {"GET", "/version"},
 	} {
 		f.Add(seed[0], seed[1])
 	}
 
 	f.Fuzz(func(t *testing.T, method, path string) {
-		req, err := Parse(method, path, Version{1, 44}, Version{1, 56})
+		req, err := route.Parse(method, path, config.Lowest, config.Highest)
 		if err != nil {
 			return
 		}
@@ -45,11 +48,11 @@ func FuzzParse(f *testing.F) {
 			return
 		}
 
-		if req.Version.Less(Version{1, 44}) || (Version{1, 56}).Less(*req.Version) {
+		if req.Version.Less(config.Lowest) || config.Highest.Less(*req.Version) {
 			t.Fatalf("%q accepted with version %s", path, req.Version)
 		}
 
-		again, err := Parse(method, "/v"+req.Version.String()+req.Path, Version{1, 44}, Version{1, 56})
+		again, err := route.Parse(method, "/v"+req.Version.String()+req.Path, config.Lowest, config.Highest)
 		if err != nil || again.Endpoint.Name != req.Endpoint.Name {
 			t.Fatalf("%q: parsed again, %v %v", path, again.Endpoint, err)
 		}

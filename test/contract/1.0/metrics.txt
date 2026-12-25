@@ -22,3 +22,5 @@ yorvogate_approvals_total counter listener,event
 yorvogate_expiry_removals_total counter kind,result
 yorvogate_approvals_pending gauge -
 yorvogate_config_info gauge sha256
+yorvogate_scope_sockets_failed gauge listener
+yorvogate_state_file_ok gauge -

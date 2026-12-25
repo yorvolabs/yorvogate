@@ -10,6 +10,11 @@
     "ready": {"type": "boolean"},
     "config_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The SHA-256 of the configuration file in effect: an edit took when it's the edited file's."},
     "draining": {"type": "boolean", "description": "true while the process stops: not ready, whatever the checks say."},
+    "degraded": {
+      "type": "object",
+      "additionalProperties": {"type": "string"},
+      "description": "What doesn't work while the rest is served, and why, without making it not ready: scope_sockets, state_file (an open set). Absent when nothing is. For alerts."
+    },
     "checks": {
       "type": "object",
       "additionalProperties": {"type": "string", "description": "ok, or why not."},

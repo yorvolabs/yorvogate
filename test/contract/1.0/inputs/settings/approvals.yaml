@@ -1,0 +1,18 @@
+# What settings.txt's rows named approvals change one setting of
+version: 1
+upstream: unix:///var/run/docker.sock
+admin: {address: unix:///run/yorvogate/admin.sock}
+listeners:
+  - name: sites
+    address: unix:///run/yorvogate/sites.sock
+    mode: scoped
+    scopes: /etc/yorvogate/sites
+    containers: {max_memory: 1073741824, max_pids: 100}
+    approvable: {capabilities: [NET_ADMIN], max_memory: 2147483648}
+  - name: apps
+    address: unix:///run/yorvogate/apps.sock
+    mode: scoped
+    scopes: /etc/yorvogate/apps
+    approvable: {capabilities: [NET_ADMIN]}
+    approvals:
+      webhook: {url: "https://approvals.example/yorvogate", secret_file: /etc/yorvogate/webhook.key}

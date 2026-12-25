@@ -1,0 +1,31 @@
+# What settings.txt's rows named config change one setting of
+version: 1
+upstream: unix:///var/run/docker.sock
+admin: {address: tcp://127.0.0.1:9100}
+listeners:
+  - name: panel
+    address: tcp://127.0.0.1:2376
+    mode: trusted
+    allow: {system: read}
+    tls: {certificate: /etc/yorvogate/tls.crt, key: /etc/yorvogate/tls.key, client_ca: /etc/yorvogate/ca.crt}
+    clients:
+      - sha256: a111111111111111111111111111111111111111111111111111111111111111
+  - name: web
+    address: tcp://127.0.0.1:2377
+    mode: trusted
+    allow: {system: read}
+    tls: {certificate: /etc/yorvogate/tls.crt, key: /etc/yorvogate/tls.key, client_ca: /etc/yorvogate/ca.crt}
+  - name: sites
+    address: unix:///run/yorvogate/sites.sock
+    mode: scoped
+    scopes: /etc/yorvogate/sites
+  - name: apps
+    scope_sockets: /run/yorvogate/apps
+    mode: scoped
+    scopes: /etc/yorvogate/apps
+  - name: far
+    address: tcp://10.0.0.2:2375
+    mode: scoped
+    scopes: /etc/yorvogate/far
+    plaintext: i-understand
+state_file: /var/lib/yorvogate/state.json

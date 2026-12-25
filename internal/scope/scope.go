@@ -78,6 +78,8 @@ type Scope struct {
 	OnExpiry string `json:"on_expiry,omitempty"`
 
 	expires time.Time // parsed; zero: never
+	// The SHA-256 (hex) of the file it was read from
+	file string
 	// Its removal has started: expired, whatever its file says now, until its file is removed
 	removing bool
 
@@ -213,6 +215,10 @@ func (s *Scope) Expiring(now time.Time, within time.Duration) (expired, soon []s
 func (s *Scope) Expires() time.Time {
 	return s.expires
 }
+
+// FileSHA256 is the SHA-256 (hex) of the file the scope was read from: another file, though of the same
+// name, is another scope to whoever approved a request of this one's.
+func (s *Scope) FileSHA256() string { return s.file }
 
 // Expired tells whether the scope has ended at a time: at its expiry, and after.
 func (s *Scope) Expired(now time.Time) bool {
@@ -540,11 +546,73 @@ func parse(path string, content []byte, info os.FileInfo, f Folder) (*Scope, err
 		return nil, fmt.Errorf("scope file %s: one JSON object only", path)
 	}
 
+	if err := checkEmptied(content); err != nil {
+		return nil, fmt.Errorf("scope file %s: %w", path, err)
+	}
+
 	if err := scope.check(f); err != nil {
 		return nil, fmt.Errorf("scope file %s: %w", path, err)
 	}
 
 	return &scope, nil
+}
+
+// restrictions are a scope file's settings that let more through when they're left out, each with what
+// that is.
+var restrictions = map[string]string{
+	"certificates": "every certificate of the CA's with its name is the scope",
+	"peer_uids":    "every user who may connect may be the scope",
+	"egress":       "its listener decides",
+	"expires":      "it never expires",
+}
+
+// checkEmptied refuses a scope file that writes one of its restrictions with nothing in it, or a
+// token's expires: whoever removes the last of what one lists means no one, not everyone.
+func checkEmptied(content []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(content, &fields); err != nil {
+		return err
+	}
+
+	// (keys are read in any case, as the scope's own fields are)
+	for key, value := range fields {
+		for name, without := range restrictions {
+			if strings.EqualFold(key, name) && nothingIn(value) {
+				return emptied(name, without)
+			}
+		}
+
+		var tokens []map[string]json.RawMessage
+		if !strings.EqualFold(key, "tokens") || json.Unmarshal(value, &tokens) != nil {
+			continue
+		}
+
+		for _, token := range tokens {
+			for key, value := range token {
+				if strings.EqualFold(key, "expires") && nothingIn(value) {
+					return emptied("tokens: expires", restrictions["expires"])
+				}
+			}
+		}
+	}
+
+	return nil
+}
+
+// nothingIn tells whether a JSON value is null, an empty text or an empty list.
+func nothingIn(value json.RawMessage) bool {
+	var v any
+	if json.Unmarshal(value, &v) != nil {
+		return false
+	}
+
+	list, isList := v.([]any)
+
+	return v == nil || v == "" || isList && len(list) == 0
+}
+
+func emptied(name, without string) error {
+	return fmt.Errorf("%s: written with nothing in it: give it a value, or leave it out (without it, %s)", name, without)
 }
 
 // checkTokens: at most MaxTokens, token_sha256 included, each a digest listed once. One that has
@@ -846,13 +914,22 @@ func (s *Scope) OwnsImage(image string) bool {
 // Names tells whether a name is the scope's: it starts with one of the scope's prefixes, and with no
 // longer prefix of another scope's, on any listener ("jane-blog-php-1" is scope jane-blog's while it
 // exists, not jane's). Compose fixes the names (<project>-<service>-<n>), so tenants' names can nest.
+//
+// Its own prefix must match as written. Another scope's longer one matches in any case, because
+// Docker's DNS does: "jane-BLOG-php-1" would answer for jane-blog's "jane-blog-php-1".
 func (s *Scope) Names(name string) bool {
 	own := longest(s.Prefixes, name)
 	if own == 0 {
 		return false
 	}
 
-	return s.index == nil || !s.index.longer(s.index.prefixes, s.Name, name, own, '-', '_', '.')
+	return s.index == nil || !s.index.longer(s.index.prefixes, s.Name, strings.ToLower(name), own, '-', '_', '.')
+}
+
+// NamesAnothers tells whether a name is another scope's: one of its prefixes covers it, in any case,
+// and is longer than any of this scope's that does.
+func (s *Scope) NamesAnothers(name string) bool {
+	return s.index != nil && s.index.longer(s.index.prefixes, s.Name, strings.ToLower(name), longest(s.Prefixes, name), '-', '_', '.')
 }
 
 // longer tells whether another scope claims a prefix of name longer than own. Prefixes end with a

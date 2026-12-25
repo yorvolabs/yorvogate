@@ -15,6 +15,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yorvolabs/yorvogate/internal/config"
@@ -28,6 +29,9 @@ const (
 	// webhookSlots is how many posts may be under way at once, every listener's: an ask beyond them
 	// isn't posted.
 	webhookSlots = 8
+	// scopeSlots is how many of them one scope's asks may have, so a slow receiver and one scope's asks
+	// don't keep another's from being posted.
+	scopeSlots = 2
 	// maxWebhookPost is the largest post sent: an ask's effects are bounded, so one larger is a fault,
 	// never sent.
 	maxWebhookPost = 64 << 10
@@ -54,6 +58,9 @@ type webhookPost struct {
 type webhooks struct {
 	client *http.Client
 	slots  chan struct{}
+	mu     sync.Mutex
+	// The posts under way of each scope, by listener and name
+	posting map[[2]string]int
 	// The listener's webhook, by the configuration in effect when the ask is made
 	target func(listener string) *config.Webhook
 	now    func() time.Time
@@ -65,8 +72,9 @@ type webhooks struct {
 // effect (a reload changes where the next ask goes).
 func (a *Approvals) PostTo(live *Live) {
 	w := &webhooks{
-		client: newWebhookClient(),
-		slots:  make(chan struct{}, webhookSlots),
+		client:  newWebhookClient(),
+		slots:   make(chan struct{}, webhookSlots),
+		posting: map[[2]string]int{},
 		target: func(listener string) *config.Webhook {
 			if l, ok := live.Load().Listener(listener); ok {
 				return l.Webhook()
@@ -113,9 +121,7 @@ func (w *webhooks) post(x ask) {
 		return
 	}
 
-	select {
-	case w.slots <- struct{}{}:
-	default:
+	if !w.take(x) {
 		// Told apart from the ask's making, which holds the asks' lock
 		go w.report(x, "webhook-failed", "why", "busy")
 
@@ -123,10 +129,42 @@ func (w *webhooks) post(x ask) {
 	}
 
 	go func() {
-		defer func() { <-w.slots }()
+		defer w.free(x)
 
 		w.deliver(x, hook)
 	}()
+}
+
+// take takes a slot for a post, if one is free and the ask's scope has fewer than its share.
+func (w *webhooks) take(x ask) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	of := [2]string{x.Listener, x.Scope}
+	if w.posting[of] >= scopeSlots {
+		return false
+	}
+
+	select {
+	case w.slots <- struct{}{}:
+		w.posting[of]++
+
+		return true
+	default:
+		return false
+	}
+}
+
+func (w *webhooks) free(x ask) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	<-w.slots
+
+	of := [2]string{x.Listener, x.Scope}
+	if w.posting[of]--; w.posting[of] == 0 {
+		delete(w.posting, of)
+	}
 }
 
 // deliver sends one post, once, and reports how it went.

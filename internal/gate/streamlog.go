@@ -46,6 +46,16 @@ func (cc *countingConn) Read(b []byte) (int, error) {
 	return n, err
 }
 
+// CloseWrite passes on that Docker has nothing more to send: what the client still sends goes on.
+func (cc *countingConn) CloseWrite() error {
+	if half, ok := underlying(cc.Conn).(interface{ CloseWrite() error }); ok {
+		return half.CloseWrite()
+	}
+
+	// Nothing to tell it with but the whole connection's end
+	return cc.Close()
+}
+
 func (cc *countingConn) Write(b []byte) (int, error) {
 	n, err := cc.Conn.Write(b)
 	cc.c.out.Add(int64(n))

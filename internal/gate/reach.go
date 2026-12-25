@@ -1,6 +1,8 @@
 package gate
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -48,6 +50,11 @@ func (s *scoped) connectHostname(c *object, network string, add adder) {
 	case !s.hostnameOn(c.inspection.Config.Hostname, string(c.ID), network):
 		add(CodeNetwork, at(inBody, "Container"), allowPrefixed(s.scope.Prefixes), "the container's hostname %q would be a DNS name on the shared network %s, and isn't one of scope %s's names, nor one of its aliases there", c.inspection.Config.Hostname, network, s.scope.Name)
 	}
+
+	// So does its name, which may be older than a prefix another scope has now
+	if !s.nameOn(c.Name, network) {
+		add(CodeNetwork, at(inBody, "Container"), allowPrefixed(s.scope.Prefixes), "the container's name %q would be a DNS name on the shared network %s, and isn't one of scope %s's names, nor one of its aliases there", c.Name, network, s.scope.Name)
+	}
 }
 
 // hostname checks a new container's hostname on each network it joins, by the names the request gives
@@ -78,52 +85,17 @@ func (s *scoped) hostname(hostname string, mode container.NetworkMode, endpoints
 	}
 }
 
-// reachesIn is how each endpoint on a container (or its exec) treats it: true when it runs code in
-// it, reads or writes its files, or lists its processes, which a scope does only in a container that
-// has nothing the scope may not have (hostAccess); false when it only looks at the container or
-// ends it, which a scope may do with any of its own, so it can see and remove one made elsewhere.
-// Every such endpoint is here (a test holds forScopes to it).
-var reachesIn = map[string]bool{
-	"container.attach":           true,
-	"container.attach-websocket": true,
-	"container.start":            true,
-	"container.restart":          true,
-	"container.unpause":          true,
-	"container.export":           true,
-	"container.archive-info":     true,
-	"container.archive-get":      true,
-	"container.archive-put":      true,
-	"container.top":              true,
-	"exec.create":                true,
-	"exec.start":                 true,
-	"exec.resize":                true,
-
-	"container.inspect": false,
-	"container.changes": false,
-	"container.logs":    false,
-	"container.stats":   false,
-	"container.resize":  false,
-	"container.stop":    false,
-	"container.kill":    false,
-	"container.pause":   false,
-	"container.wait":    false,
-	"container.delete":  false,
-	"container.update":  false,
-	"container.rename":  false,
-	"exec.inspect":      false,
-}
-
 // reachable refuses an endpoint that reaches into one of the scope's containers that has something
 // the scope may not have: its owner label says whose it is, not that YorvoGate made it. One made
 // outside YorvoGate (by an orchestrator, or before the scope existed) may have the host's namespaces,
 // devices or paths, and running code in it would give them to the scope.
 func (s *scoped) reachable(c *object) error {
-	if !reachesIn[s.req.Endpoint.Name] {
+	if s.does.reaches == no {
 		return nil
 	}
 
 	if found := s.hostAccess(c, nil); len(found) > 0 {
-		return refuse(http.StatusForbidden, CodeContainerHostAccess, at(inPath, "id"), nothingAllowed, "%s: the container %s has %s, which scope %s may not have: it was made outside YorvoGate, so recreate it through YorvoGate", s.req.Endpoint.Name, strings.TrimPrefix(c.Name, "/"), strings.Join(found, ", "), s.scope.Name)
+		return refuse(http.StatusForbidden, CodeContainerHostAccess, at(inPath, "id"), nothingAllowed, "%s: the container %s has %s, which scope %s may not have: recreate it through YorvoGate", s.req.Endpoint.Name, strings.TrimPrefix(c.Name, "/"), strings.Join(found, ", "), s.scope.Name)
 	}
 
 	return nil
@@ -133,15 +105,15 @@ func (s *scoped) reachable(c *object) error {
 // one of the scope's own, with nothing the scope may not have; nil (and a problem added) otherwise.
 // notOwn is what it says of one that isn't the scope's.
 func (s *scoped) joined(other string, field where, what, notOwn string, add adder) *object {
-	c, err := s.docker.Container(s.ctx, s.version, other)
+	c, err := s.namedContainer(other)
 	if err != nil || !s.owned(c) {
-		add(CodeObjectNotOwn, field, allowOwn(nil), "%s", notOwn)
+		add(CodeObjectNotOwn, field, allowOwn(nil), "%s%s", notOwn, tooShort(other))
 
 		return nil
 	}
 
 	if found := s.hostAccess(c, nil); len(found) > 0 {
-		add(CodeContainerHostAccess, field, nothingAllowed, "%s: the container %s has %s, which scope %s may not have: it was made outside YorvoGate, so recreate it through YorvoGate", what, other, strings.Join(found, ", "), s.scope.Name)
+		add(CodeContainerHostAccess, field, nothingAllowed, "%s: the container %s has %s, which scope %s may not have: recreate it through YorvoGate", what, other, strings.Join(found, ", "), s.scope.Name)
 
 		return nil
 	}
@@ -155,7 +127,10 @@ func (s *scoped) joined(other string, field where, what, notOwn string, add adde
 // what was left unset (its default runtime and namespaces, its masked paths), so a container made
 // with nothing set has none. Create refuses more (published ports, sysctls, a cgroup parent, log
 // drivers, limits): those don't give what runs in the container more than its own, so they aren't
-// checked here. Containers it joins are checked too (seen: those already checked).
+// checked here, nor are Docker's default capabilities and a missing no-new-privileges, which every
+// container made elsewhere has (docs/configuration.md says so). Its networks are checked when it starts
+// (attached.go). Containers it joins are checked too (seen: those already checked). A test holds this to
+// every field of Docker's HostConfig.
 func (s *scoped) hostAccess(c *object, seen map[string]bool) []string {
 	if c == nil || c.inspection == nil || c.inspection.HostConfig == nil {
 		return []string{"a configuration Docker didn't report"}
@@ -174,31 +149,14 @@ func (s *scoped) hostAccess(c *object, seen map[string]bool) []string {
 
 	note := func(format string, args ...any) { found = append(found, fmt.Sprintf(format, args...)) }
 
-	if h.Privileged {
-		note("Privileged")
-	}
-
-	if len(h.Devices) > 0 || len(h.DeviceRequests) > 0 || len(h.DeviceCgroupRules) > 0 {
-		note("devices")
-	}
-
-	for _, n := range []struct {
-		name string
-		host bool
-	}{{"PidMode", h.PidMode.IsHost()}, {"IpcMode", h.IpcMode.IsHost()}, {"NetworkMode", h.NetworkMode.IsHost()}, {"UTSMode", h.UTSMode.IsHost()}, {"UsernsMode", h.UsernsMode.IsHost()}, {"CgroupnsMode", h.CgroupnsMode.IsHost()}} {
-		if n.host {
-			note("%s host", n.name)
-		}
+	for _, p := range powers(h, append([]string{s.daemon.runtime}, p.Runtimes...)) {
+		found = append(found, p.own)
 	}
 
 	joins := []struct{ field, other string }{
 		{"PidMode", h.PidMode.Container()},
 		{"IpcMode", h.IpcMode.Container()},
 		{"NetworkMode", h.NetworkMode.ConnectedContainer()},
-	}
-	for _, from := range h.VolumesFrom {
-		other, _, _ := strings.Cut(from, ":")
-		joins = append(joins, struct{ field, other string }{"VolumesFrom", other})
 	}
 
 	for _, j := range joins {
@@ -233,42 +191,147 @@ func (s *scoped) hostAccess(c *object, seen map[string]bool) []string {
 		}
 	}
 
-	if h.Runtime != "" && h.Runtime != s.daemon.runtime && !slices.Contains(p.Runtimes, h.Runtime) {
-		note("the runtime %s", h.Runtime)
-	}
-
-	// Docker fills in its masked and read-only paths when they're left unset; empty, the host's /proc
-	// and /sys files are open to the container (systempaths=unconfined)
-	if len(h.MaskedPaths) == 0 || len(h.ReadonlyPaths) == 0 {
-		note("the host's /proc and /sys paths unmasked")
+	// Docker fills in its masked and read-only paths when they're left unset. Without one of them, the
+	// host's /proc and /sys files are open to the container (systempaths=unconfined, or a list of its own)
+	if missing := append(without(h.MaskedPaths, maskedAlways), without(h.ReadonlyPaths, readonlyAlways)...); len(missing) > 0 {
+		note("the host's /proc and /sys paths unmasked (%s)", strings.Join(missing, ", "))
 	}
 
 	if !plainLocal(h.VolumeDriver, nil) {
 		note("the volume driver %s", h.VolumeDriver)
 	}
 
-	for _, b := range h.Binds {
-		source, _, _ := strings.Cut(b, ":")
-		if strings.HasPrefix(source, "/") {
-			note("a bind mount of %s", source)
-		} else if _, err := s.volumeSource(source); err != nil {
-			note("a mount of the volume %s (%v)", source, err)
+	return append(found, s.mounted(c.inspection)...)
+}
+
+// power is a setting that gives a container the host, or another container, whoever it's for: as a refusal
+// says it of a scope's own container, and of a builder.
+type power struct{ own, builder string }
+
+// powers are those a container has: what neither a scope's own container nor a builder may, so both are
+// held to one list. runtimes are those it may run under, Docker's default among them.
+func powers(h *container.HostConfig, runtimes []string) []power {
+	var found []power
+
+	has := func(yes bool, own, builder string) {
+		if yes {
+			found = append(found, power{own, builder})
 		}
 	}
 
-	for _, m := range h.Mounts {
+	has(h.Privileged, "Privileged", "it's privileged")
+	has(len(h.Devices) > 0 || len(h.DeviceRequests) > 0 || len(h.DeviceCgroupRules) > 0, "devices", "it has devices")
+
+	const namespaces = "it shares the host's namespaces"
+
+	has(h.PidMode.IsHost(), "PidMode host", namespaces)
+	has(h.IpcMode.IsHost(), "IpcMode host", namespaces)
+	has(h.NetworkMode.IsHost(), "NetworkMode host", namespaces)
+	has(h.UTSMode.IsHost(), "UTSMode host", namespaces)
+	has(h.UsernsMode.IsHost(), "UsernsMode host", namespaces)
+	has(h.CgroupnsMode.IsHost(), "CgroupnsMode host", namespaces)
+	// Another container's address, and its environment
+	has(len(h.Links) > 0, "legacy links", "it has legacy links")
+	has(h.Cgroup != "", "the cgroup "+string(h.Cgroup), "it's in another container's cgroup")
+	has(h.Runtime != "" && !slices.Contains(runtimes, h.Runtime), "the runtime "+h.Runtime, "it runs under "+h.Runtime+", which isn't Docker's default runtime nor one of the listener's")
+	// Runtimes read them, and some give the host for one
+	has(len(h.Annotations) > 0, "annotations for its runtime", "it has annotations for its runtime")
+
+	return found
+}
+
+// Paths every Docker since 19.03 masks, or makes read-only, in a container left to its defaults. Later
+// ones mask more (/sys/devices/virtual/powercap since 20.10), but a container keeps the list it was made
+// with: it's held to these, not to its Docker's own list, so one made before an update still passes.
+var (
+	maskedAlways   = []string{"/proc/acpi", "/proc/asound", "/proc/kcore", "/proc/keys", "/proc/latency_stats", "/proc/sched_debug", "/proc/scsi", "/proc/timer_list", "/proc/timer_stats", "/sys/firmware"}
+	readonlyAlways = []string{"/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"}
+)
+
+// without are the wanted paths that aren't among the ones there.
+func without(there, wanted []string) []string {
+	return slices.DeleteFunc(slices.Clone(wanted), func(p string) bool { return slices.Contains(there, p) })
+}
+
+// mounted is what a container mounts that its scope may not have. It's decided on the mounts Docker
+// reports the container has, whose volumes it keeps while the container is there, never by looking up
+// again what the create named (a volume, or a container in VolumesFrom): the scope can remove that and
+// make another with its name.
+func (s *scoped) mounted(c *container.InspectResponse) []string {
+	asked := len(c.HostConfig.Binds)
+	for _, m := range c.HostConfig.Mounts {
+		if m.Type != mount.TypeTmpfs {
+			asked++
+		}
+	}
+
+	if asked > 0 && len(c.Mounts) == 0 {
+		return []string{"mounts Docker didn't report"}
+	}
+
+	var found []string
+
+	seen := map[string]bool{}
+
+	for _, m := range c.Mounts {
 		switch {
 		case m.Type == mount.TypeTmpfs:
 		case m.Type != mount.TypeVolume:
-			note("a %s mount of %s", m.Type, m.Source)
-		case m.VolumeOptions != nil && m.VolumeOptions.DriverConfig != nil && !plainLocal(m.VolumeOptions.DriverConfig.Name, m.VolumeOptions.DriverConfig.Options):
-			note("a mount of the volume %s with driver options", m.Source)
-		case m.Source != "":
-			if _, err := s.volumeSource(m.Source); err != nil {
-				note("a mount of the volume %s (%v)", m.Source, err)
+			found = append(found, fmt.Sprintf("a %s mount of %s", m.Type, m.Source))
+		case !seen[m.Name]:
+			seen[m.Name] = true
+
+			if err := s.keepsVolume(m.Name); err != nil {
+				found = append(found, fmt.Sprintf("a mount of the volume %s (%v)", m.Name, err))
 			}
 		}
 	}
 
 	return found
+}
+
+// keepsVolume tells why a container of the scope's may not have a volume it mounts: nil for a plain
+// local one that's the scope's by its label, or that has no owner's label and only the scope's own
+// containers mount (an image's VOLUME makes such a volume, and so did docker run -v name:/path before
+// YorvoGate labeled it). Its name isn't a condition: one the scope made keeps being its own when
+// another scope's prefix covers the name later.
+func (s *scoped) keepsVolume(name string) error {
+	v, err := s.docker.Volume(s.ctx, s.version, name)
+
+	switch {
+	case err != nil:
+		return err
+	case v == nil:
+		return errors.New("it isn't there")
+	case !plainLocal(v.Driver, v.Options):
+		return errors.New("it has driver options that could bind a host path")
+	case s.scope.OwnsAlone(v.Labels):
+		return nil
+	case s.scope.OtherOwner(v.Labels) != "":
+		return errors.New("it isn't its own")
+	}
+
+	filters, err := json.Marshal(map[string][]string{"volume": {name}})
+	if err != nil {
+		return err
+	}
+
+	users, others := 0, 0
+
+	err = s.docker.list(s.ctx, s.version, "container", string(filters), s.large, func(o listed) {
+		users++
+
+		if !s.scope.OwnsAlone(o.Labels) {
+			others++
+		}
+	})
+
+	switch {
+	case err != nil:
+		return err
+	case users == 0 || others > 0:
+		return errors.New("it has no owner's label, and not only its own containers mount it")
+	}
+
+	return nil
 }

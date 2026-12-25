@@ -90,13 +90,13 @@ func (s *scoped) createNetwork(body []byte) ([]byte, error) {
 func (s *scoped) ownNetwork() error {
 	id := s.req.Params["id"]
 
-	n, err := s.docker.Network(s.ctx, s.version, id)
+	n, err := s.namedNetwork(id)
 	if err != nil {
 		return err
 	}
 
 	if n == nil || !s.scope.OwnsAlone(n.Labels) {
-		return refuse(http.StatusNotFound, CodeNotFound, nowhere, nothingAllowed, "network %s not found", id)
+		return noSuch("network %s not found", id)
 	}
 
 	s.with("id", n.ID)
@@ -138,10 +138,9 @@ func (s *scoped) createVolume(body []byte) ([]byte, error) {
 	return encodeJSON(req)
 }
 
-// sharedContainers filters the answer of a network's inspection: only the scope's own containers are
-// listed (a shared network's others are other scopes'). A container is its own by its owner label,
-// looked up, never by its name: scopes' names can nest ("jane-blog-php-1" starts with "jane-").
-func (s *scoped) sharedContainers(body []byte) ([]byte, error) {
+// networkAnswer filters the answer of a network's inspection: what it says of the network alone
+// (networkReply), and the scope's own containers on it.
+func (s *scoped) networkAnswer(body []byte) ([]byte, error) {
 	defer s.lookups.drop()
 
 	var answer map[string]json.RawMessage
@@ -149,36 +148,33 @@ func (s *scoped) sharedContainers(body []byte) ([]byte, error) {
 		return nil, err
 	}
 
-	var containers map[string]struct {
-		Name string
+	if err := networkReply.filter(s, answer); err != nil {
+		return nil, err
 	}
-	if raw, ok := answer["Containers"]; ok && string(raw) != "null" {
-		if err := json.Unmarshal(raw, &containers); err != nil {
-			return nil, err
-		}
 
-		var all map[string]json.RawMessage
-		_ = json.Unmarshal(raw, &all)
+	return encodeJSON(answer)
+}
 
-		for id := range containers {
-			found, err := s.docker.Container(s.ctx, s.version, id)
-			if err != nil {
-				return nil, err
-			}
+// ownEndpoints keeps, of the containers on a network, only the scope's own (a shared network's others
+// are other scopes'). A container is its own by its owner label, looked up, never by its name: scopes'
+// names can nest ("jane-blog-php-1" starts with "jane-").
+func (s *scoped) ownEndpoints(raw json.RawMessage) (json.RawMessage, error) {
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &all); err != nil || all == nil {
+		return raw, err
+	}
 
-			// One gone since Docker answered isn't listed.
-			if !s.owned(found) {
-				delete(all, id)
-			}
-		}
-
-		filtered, err := encodeJSON(all)
+	for id := range all {
+		found, err := s.docker.Container(s.ctx, s.version, id)
 		if err != nil {
 			return nil, err
 		}
 
-		answer["Containers"] = filtered
+		// One gone since Docker answered isn't listed.
+		if !s.owned(found) {
+			delete(all, id)
+		}
 	}
 
-	return encodeJSON(answer)
+	return encodeJSON(all)
 }

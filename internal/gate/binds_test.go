@@ -39,7 +39,7 @@ func TestAVolumeABindMakesIsTheScopes(t *testing.T) {
 		"one new volume, two paths":  {binds: []any{"jane-new:/a", "jane-new:/b:ro"}, mounts: []any{volume("/a", nil), volume("/b", map[string]any{"ReadOnly": true})}},
 		"a volume that exists":       {binds: []any{"jane_data:/data:ro"}, kept: []any{"jane_data:/data:ro"}},
 		"one that exists, and a new": {binds: []any{"jane_data:/a", "jane-new:/b"}, kept: []any{"jane_data:/a"}, mounts: []any{volume("/b", nil)}},
-		"an SELinux label":           {binds: []any{"jane-new:/data:z"}, kept: []any{"jane-new:/data:z"}},
+		"an SELinux label":           {binds: []any{"jane_data:/data:z"}, kept: []any{"jane_data:/data:z"}},
 		"a propagation":              {binds: []any{"jane-new:/data:ro,rshared"}, kept: []any{"jane-new:/data:ro,rshared"}},
 		"a mode Docker doesn't know": {binds: []any{"jane-new:/data:rx"}, kept: []any{"jane-new:/data:rx"}},
 		"two access modes":           {binds: []any{"jane-new:/data:ro,rw"}, kept: []any{"jane-new:/data:ro,rw"}},

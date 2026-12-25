@@ -52,7 +52,7 @@ sandbox_scope "$dir" ygca-eve "$(printf '{"version": 1, "owner": {"label": "%s",
 sandbox_listener='    approvable: {capabilities: [NET_ADMIN, NET_RAW]}
     approvals: {hold: 0s}
     expiry_removal: true'
-sandbox_config="admin: {address: \"unix://$dir/admin.sock\"}
+sandbox_config="admin: {address: \"unix://$dir/admin.sock\", approver_uids: [$(id -u)]}
 state_file: $dir/state.json"
 approvals() { ${YORVOGATE:-/yorvogate/yorvogate} approvals --config "$dir/yorvogate.yaml" "$@"; }
 # ask_id COMMAND…: the id of the ask its refusal names

@@ -15,9 +15,10 @@
     "state": {
       "enum": ["loaded", "refused", "reserved", "unknown"],
       "x-list": "closed",
-      "description": "loaded: in effect (its socket open, on a listener with scope sockets). refused: its file isn't valid, or collides, and it holds no claims. reserved: refused, but its last valid claims are held for it. unknown: no scope file."
+      "description": "loaded: in effect. On a listener with scope sockets, its socket was open when the files were last read, unless socket_error says why it couldn't be; an expired scope's is closed. refused: its file isn't valid, or collides, and it holds no claims. reserved: refused, but its last valid claims are held for it. unknown: no scope file."
     },
     "reason": {"type": "string", "description": "Why it's refused or reserved."},
+    "socket_error": {"type": "string", "minLength": 1, "description": "Only when loaded, on a listener with scope sockets (added in 1.0): why the scope's socket couldn't be opened. It's tried again each time the files are read, and a request that waits doesn't match while it's there."},
     "matched": {"type": "boolean"},
     "expiry": {
       "type": "object",
@@ -28,14 +29,20 @@
         "at": {"type": "string", "format": "date-time", "description": "When the scope expires, in UTC."},
         "on_expiry": {"type": "string", "x-list": "open", "examples": ["refuse", "remove"], "description": "What happens at expiry: refuse, or remove (its containers, networks and volumes are removed too). Open: treat an unknown value as refuse."},
         "phase": {"type": "string", "x-list": "open", "examples": ["active", "expired", "removing", "retrying", "removed", "stopped"], "description": "active: before its expiry. expired: from its expiry on, every request of it is refused and its socket is closed (with remove, its removal waits for its requests in flight). removing: its objects are being removed. retrying: something was left, and is tried again. removed: nothing of it is left. stopped: its listener no longer allows removal. Open: a later release may add phases."},
-        "left": {"type": "integer", "minimum": 0, "description": "While removing or retrying: how many of its objects were left after the last pass."}
+        "left": {"type": "integer", "minimum": 0, "description": "While removing or retrying: how many of its objects were left after the last pass over them. It isn't there until a pass has ended since the removal, or YorvoGate, started."}
       }
     },
     "taken": {
       "type": "array",
       "minItems": 1,
       "description": "Only when loaded, and only when there are any: the names under the scope's prefixes that another owner's objects have (made before its file was valid). The scope can't create them: an orchestrator should stop before deploying, and decide what to do with the other owner's objects.",
-      "items": {"type": "object", "additionalProperties": true, "required": ["kind", "name", "owner"], "properties": {"kind": {"type": "string", "x-list": "open", "examples": ["container", "network", "volume"], "description": "Open: an unknown kind is a name the scope can't create."}, "name": {"type": "string"}, "owner": {"type": "string", "description": "scope <name>, or <label>=<value> of an owner no scope has now"}}}
+      "items": {"type": "object", "additionalProperties": true, "required": ["kind", "name", "owner"], "properties": {"kind": {"type": "string", "x-list": "open", "examples": ["container", "network", "volume", "hostname", "alias"], "description": "hostname, alias (added in 1.0): a name another owner's container has on a shared network, where Docker's DNS answers it. Open: an unknown kind is a name of the scope's that another has."}, "name": {"type": "string"}, "network": {"type": "string", "description": "The shared network, for a hostname or an alias (added in 1.0)."}, "owner": {"type": "string", "description": "scope <name>, or <label>=<value> of an owner no scope has now"}}}
+    },
+    "withdrawn": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Only when loaded, and only when there are any (added in 1.0): the scope's own containers that have on their networks what the scope may not have now, stopped ones included. The scope can't start them again, but a running one keeps what it has, and Docker itself starts one with a restart policy again: have the scope recreate them, or stop them.",
+      "items": {"type": "object", "additionalProperties": true, "required": ["container", "has"], "properties": {"container": {"type": "string"}, "has": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "What it has, in words to show, not to match on."}}}
     }
   },
   "allOf": [

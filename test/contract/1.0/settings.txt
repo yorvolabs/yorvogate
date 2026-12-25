@@ -1,0 +1,115 @@
+# Every setting 1.0 has, of the configuration and of a scope file: where | what it is when it's left out |
+# values taken | values refused. Every 1.x takes each value taken, and means the same by a setting left out.
+# A value refused is where 1.0's bound is: a 1.x may take more, once its own settings.txt has a row for the
+# setting, whose values refused then replace these. Never edited in 1.x.
+#
+# A setting written empty, which is 0, "", [], {} or null by its type, is as one left out: refused where it's
+# required, or else taken. The exceptions have the empty value in their row: taken with a meaning of its own (0 for
+# spool.ratio, shutdown_grace and approvals.hold), or refused, though the setting may be left out.
+#
+# The first word is the file under inputs/settings that one setting is changed in: config or approvals (a
+# configuration), token or mtls (a scope file, on a listener of that kind).
+# Left out: "required"; "= VALUE", as if VALUE were written; "rule NAME", derived (below); "none", then what
+# that means.
+# Values are YAML, " ; " between them. <N tokens>, <N pins>, <N numbers> are lists of N; <N letters>, N times a.
+#
+# The rules. oldest: the oldest Docker API this build serves; newest: the newest. load_limit: load_limit's value. half: half
+# the CPUs the process may use, at least 1. unpacked: 4 times load_limit, at least 67108864.
+# beside: spool, in state_file's folder, or /var/lib/yorvogate/spool without a state_file.
+
+config version | required | 1 | 0 ; 2
+config upstream | required | unix:///run/docker.sock | tcp://127.0.0.1:2375 ; unix://docker.sock ; unix:///run/../docker.sock
+config api.min | rule oldest | "1.44" ; "1.52" | "1.43" ; x
+config api.max | rule newest | "1.44" ; "1.52" | "1.43" ; "99.0"
+config body_limit | = 1048576 | 4096 ; 67108864 | 4095 ; 67108865 ; -1
+config load_limit | = 8589934592 | 1048576 ; 274877906944 | 1048575 ; 274877906945 ; -1
+config listeners | required | | []
+config state_file | none: a scope's claims are held only while the process runs | /var/lib/yorvogate/claims.json | state.json ; /etc/yorvogate/sites/state.json
+config spool.dir | rule beside | /srv/spool | spool ; /srv/../spool
+config spool.limit | rule load_limit | 1048576 ; 1099511627776 | 1048575 ; 1099511627777 ; -1
+config spool.loads | rule half | 1 ; 64 | -1 ; 65
+config spool.ratio | = 16 | 0 ; 2 ; 1000 | 1 ; 1001 ; -1
+config spool.unpacked | rule unpacked | 67108864 ; 4398046511104 | 67108863 ; 4398046511105 ; -1
+config daemon.without_lsm | none: a Docker with neither AppArmor nor SELinux isn't accepted | true ; false | maybe
+config shutdown_grace | = 8s | 0 ; 0s ; 10m | -1s ; 10m1s ; 8
+config limits.connections | = 4096 | 16 ; 1048576 | 15 ; 1048577 ; -1
+config admin | none: no admin listener | {address: "unix:///run/yorvogate/admin.sock"} | {}
+approvals admin.address | required | unix:///run/yorvogate/a.sock | tcp://10.0.0.2:9090 ; tcp://0.0.0.0:9090
+config admin.address | required | tcp://127.0.0.1:9090 ; "tcp://[::1]:9090" | tcp://10.0.0.2:9090
+approvals admin.socket_group | none: the group a new file in its folder gets | docker ; "999" | "a b" ; -x ; a/b
+approvals admin.scope_labels | none: refusals are counted without their scope | true ; false | maybe
+approvals admin.approver_uids | none: root alone | [0] ; [1000, 1001] | [-1] ; [root]
+
+config listeners[sites].name | required | a ; <63 letters> | A ; <64 letters> ; a_b
+config listeners[sites].address | required | unix:///run/a.sock ; tcp://127.0.0.1:2375 | unix://a.sock ; tcp://127.0.0.1 ; tcp://10.0.0.3:2375 ; unix:///run/yorvogate/apps/a.sock
+config listeners[sites].mode | required | scoped | open
+config listeners[apps].scope_sockets | required without an address | /run/apps | run/apps ; /run/../apps
+config listeners[sites].socket_group | none: the group a new file in its folder gets | docker ; "999" | "a b"
+config listeners[panel].allow | required on a trusted listener | {containers: read, images: write} | {} ; {containers: all} ; {nothing: read}
+config listeners[sites].scopes | required on a scoped listener | /srv/sites | sites ; /srv/../sites
+config listeners[sites].builder_apparmor_profiles | none: a builder keeps Docker's own profile | [yorvogate-buildkit] | ["a b"]
+config listeners[sites].allow_privileged_builders | none: a privileged builder is refused | true ; false | maybe
+config listeners[sites].expiry_removal | none: a scope file with on_expiry remove is refused | true ; false | maybe
+config listeners[web].tls | none: no TLS, and so no certificate asked | | {}
+config listeners[web].tls.certificate | required | /srv/a.crt | a.crt ; /srv/../a.crt
+config listeners[web].tls.key | required | /srv/a.key | a.key ; /srv/../a.key
+config listeners[web].tls.client_ca | none: clients present no certificate | /srv/ca.crt | ca.crt ; /srv/../ca.crt ; "" ; null
+config listeners[far].plaintext | required off loopback without tls.client_ca | i-understand | "yes"
+config listeners[panel].clients | none: every certificate of the CA's | <1 pins> ; <100 pins> | [] ; null ; [null]
+config listeners[panel].clients[0].sha256 | required | a444444444444444444444444444444444444444444444444444444444444444 | abc ; ABCDEF4444444444444444444444444444444444444444444444444444444444
+config listeners[sites].require_peer_uids | none: a scope may leave peer_uids out | true ; false | maybe
+config listeners[sites].limits.connections | = 64 | 1 ; 4096 | -1 ; 4097
+config listeners[sites].limits.requests | = 64 | 1 ; 4096 | -1 ; 4097
+
+config listeners[sites].containers.capabilities | none: no capability may be added | [NET_BIND_SERVICE, CHOWN] | [CAP_CHOWN] ; [ALL] ; [chown]
+config listeners[sites].containers.drop_all_capabilities | none: not asked of a container | true ; false | maybe
+config listeners[sites].containers.no_new_privileges | none: not asked of a container | true ; false | maybe
+config listeners[sites].containers.security_options | none: no-new-privileges alone | ["seccomp=unconfined"] | [""] ; ["a b"]
+config listeners[sites].containers.runtimes | none: Docker's default alone | [runsc] | ["a b"]
+config listeners[sites].containers.log_drivers | none: json-file, local and none | [syslog] | ["a b"]
+config listeners[sites].containers.log_options | none: the options every driver takes | {syslog-address: ["udp://10.0.0.9:514"]} | {syslog-address: []} ; {"A b": [x]}
+config listeners[sites].containers.max_log_buffer | = 4194304 | 1 ; 1073741824 | -1
+config listeners[sites].containers.ulimits | none: no ulimit may be set | [nofile] | ["a b"]
+config listeners[sites].containers.max_memory | none: a container needs no memory limit | 6291456 ; 1099511627776 | 6291455 ; -1
+config listeners[sites].containers.max_pids | none: a container needs no process limit | 1 ; 4194304 | -1
+config listeners[sites].containers.protected_images | none: no namespace is protected | [sites/] | [sites] ; [Sites/]
+config listeners[sites].containers.egress | none: each scope's file decides | none | internal ; "" ; null
+config listeners[sites].pulls.registries | none: docker.io alone | [ghcr.io, "registry.local:5000"] | ["https://ghcr.io"] ; [ghcr.io/a] ; ["*"] ; [] ; null ; [null] ; [ghcr.io, null]
+config listeners[sites].pulls.platforms | none: the host's own alone | [linux/arm64] | [linux/x86_64] ; [""]
+
+approvals listeners[sites].approvable | none: nothing is asked of a person | {max_memory: 2147483648} | {} ; {capabilities: [SYS_ADMIN]}
+approvals listeners[sites].approvable.capabilities | none: no capability may be approved | [NET_ADMIN, NET_RAW, NET_BROADCAST, IPC_LOCK, SYS_NICE, SYS_RESOURCE, LINUX_IMMUTABLE] | [SYS_ADMIN] ; [SYS_PTRACE]
+approvals listeners[sites].approvable.max_memory | none: no more memory may be approved | 1073741825 | 1073741824 ; -1
+approvals listeners[sites].approvable.max_pids | none: no more processes may be approved | 101 | 100 ; -1
+approvals listeners[sites].approvable.registries | none: no other registry may be approved | [ghcr.io] | [docker.io] ; ["https://ghcr.io"]
+approvals listeners[sites].approvals | none: each of its settings left out | {pending: 1} | {pending: 17}
+approvals listeners[sites].approvals.hold | = 30s | 0 ; 0s ; 60s | -1s ; 61s ; 30
+approvals listeners[sites].approvals.lifetime | = 10m | 1m ; 1h | 59s ; 61m ; 600
+approvals listeners[sites].approvals.pending | = 4 | 1 ; 16 | -1 ; 17
+approvals listeners[apps].approvals.webhook | none: nothing is posted | {url: "http://127.0.0.1:8080/", secret_file: /srv/key} | {}
+approvals listeners[apps].approvals.webhook.url | required | "https://a.example/b?c=d" ; "http://[::1]:8080/" | "http://a.example/" ; "https://user@a.example/" ; "https://a.example/#b"
+approvals listeners[apps].approvals.webhook.secret_file | required | /srv/key | key ; /srv/../key
+
+token version | required | 1 | 0 ; 2
+token token_sha256 | none: tokens alone | a444444444444444444444444444444444444444444444444444444444444444 | abc
+mtls token_sha256 | none: its certificate is the scope | |
+token tokens | none: token_sha256 alone | <7 tokens> | <8 tokens> ; [{sha256: abc}]
+token tokens[0].sha256 | required | a444444444444444444444444444444444444444444444444444444444444444 | abc ; a111111111111111111111111111111111111111111111111111111111111111
+token tokens[0].expires | none: it never expires | "2030-01-01T00:00:00Z" ; "2020-01-01T00:00:00+02:00" | "2030-01-01" ; "2030-01-01T00:00:00" ; "" ; null
+token peer_uids | none: whoever may connect | [0] ; <32 numbers> | <33 numbers> ; [1, 1] ; [-1] ; [] ; null
+token owner.label | required | a ; com.docker.compose.project ; <128 letters> | <129 letters> ; A
+token owner.value | required | a ; A_b.c-1 ; <128 letters> | <129 letters> ; "a b"
+token prefixes | required | [a-] ; [jane_, jane.] ; [<63 letters>-] | [] ; [jane] ; [<64 letters>-] ; [0123456789ab_]
+token images | none: no namespace is its own | [sites/jane/] | [sites/jane] ; [Sites/]
+token networks | none: no shared network | {} ; {a: {}, b: {}} | {"a b": {}}
+token networks.shared.aliases | none: it may take no alias | [web] ; [jane_web-1] ; [a.b] | [Web] ; [0123456789ab] ; [web.] ; [<64 letters>]
+token networks.shared.addresses | none: it may ask for no address | [10.0.0.9] ; ["fd00::9"] | [10.0.0.0/24] ; ["FD00::9"] ; ["fe80::1%eth0"]
+token builders | none: no builder | [buildkit] | ["buildkit-*"]
+token containers | none: 0.1's key | | [jane-builder] ; {} ; [] ; null
+token subnets | none: Docker picks its networks' addresses | [10.213.0.32/27] ; ["fd00::/64"] | [10.213.0.33/27] ; [10.213.0.32]
+mtls certificates | none: any certificate of the CA's with its name | <1 pins> ; <8 pins> | <9 pins> ; [{sha256: abc}] ; [] ; null
+mtls certificates[0].sha256 | required | a444444444444444444444444444444444444444444444444444444444444444 | abc
+token certificates | none: no certificate | | <1 pins> ; [] ; null
+token egress | none: its listener decides | none | internal ; "" ; null
+token expires | none: it never expires | "2030-01-01T00:00:00Z" ; "2020-01-01T00:00:00+02:00" | "2030-01-01" ; never ; "" ; null
+token on_expiry | none: refuse | refuse ; remove | stop

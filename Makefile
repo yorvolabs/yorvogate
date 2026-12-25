@@ -58,13 +58,10 @@ bench:
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o bin/yorvogate ./cmd/yorvogate
 
-# Each fuzz target in turn (Go fuzzes one target at a time)
+# Each fuzz target in turn (Go fuzzes one at a time), found in the source, and held to a least number
+# of runs
 fuzz:
-	go test -run '^$$' -fuzz '^FuzzParse$$' -fuzztime $(FUZZTIME) ./internal/route
-	go test -run '^$$' -fuzz '^FuzzCreateContainer$$' -fuzztime $(FUZZTIME) ./internal/gate
-	go test -run '^$$' -fuzz '^FuzzListFilters$$' -fuzztime $(FUZZTIME) ./internal/gate
-	go test -run '^$$' -fuzz '^FuzzArchiveNames$$' -fuzztime $(FUZZTIME) ./internal/gate
-	go test -run '^$$' -fuzz '^FuzzListEntries$$' -fuzztime $(FUZZTIME) ./internal/gate
+	test/ci/fuzz.sh $(FUZZTIME)
 
 # Mutation testing: each package's tests must kill at least EFFICACY % of the mutants they cover.
 # gremlins v0.5.1's --threshold-efficacy does not fail the run, so the floor is enforced here by

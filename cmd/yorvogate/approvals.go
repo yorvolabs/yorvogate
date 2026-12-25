@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/yorvolabs/yorvogate/internal/config"
+	"github.com/yorvolabs/yorvogate/internal/gate"
 )
 
 // approval is an ask as the admin socket says it (schemas/yorvogate-approval.v1.schema.json).
@@ -42,7 +43,7 @@ type approval struct {
 }
 
 // approvals lists, shows, approves or denies asks, on the admin listener's unix socket of the
-// configuration at path. With asJSON, it prints what the socket answers.
+// configuration at path, as args say (checkApprovals). With asJSON, it prints what the socket answers.
 func approvals(path string, args []string, by string, asJSON bool, stdout io.Writer) error {
 	c, err := config.Load(path)
 	if err != nil {
@@ -93,12 +94,8 @@ func approvals(path string, args []string, by string, asJSON bool, stdout io.Wri
 		return answer, nil
 	}
 
-	if len(args) == 0 {
-		return errors.New("approvals: list, show ID, approve ID or deny ID")
-	}
-
-	switch {
-	case args[0] == "list" && len(args) == 1:
+	switch args[0] {
+	case "list":
 		answer, err := call(http.MethodGet, "/approvals", nil)
 		if err != nil {
 			return err
@@ -120,18 +117,19 @@ func approvals(path string, args []string, by string, asJSON bool, stdout io.Wri
 		}
 
 		for _, a := range list.Approvals {
-			fmt.Fprintf(stdout, "%s  %s  %s/%s  %s  until %s\n  %s\n", a.ID, a.State, a.Listener, a.Scope, a.Endpoint, a.Expires, a.Effects.Summary)
+			printLine(stdout, "%s  %s  %s/%s  %s  until %s", a.ID, a.State, a.Listener, a.Scope, a.Endpoint, a.Expires)
+			printLine(stdout, "  %s", a.Effects.Summary)
 		}
 
 		return nil
-	case args[0] == "show" && len(args) == 2:
+	case "show":
 		answer, err := call(http.MethodGet, "/approvals/"+url.PathEscape(args[1]), nil)
 		if err != nil {
 			return err
 		}
 
 		return printApproval(stdout, answer, asJSON)
-	case (args[0] == "approve" || args[0] == "deny") && len(args) == 2:
+	default: // approve, deny (checkApprovals)
 		body, _ := json.Marshal(map[string]string{"decision": args[0], "by": by})
 
 		answer, err := call(http.MethodPost, "/approvals/"+url.PathEscape(args[1]), body)
@@ -141,8 +139,6 @@ func approvals(path string, args []string, by string, asJSON bool, stdout io.Wri
 
 		return printApproval(stdout, answer, asJSON)
 	}
-
-	return errors.New("approvals: list, show ID, approve ID or deny ID")
 }
 
 func printApproval(stdout io.Writer, answer []byte, asJSON bool) error {
@@ -157,11 +153,15 @@ func printApproval(stdout io.Writer, answer []byte, asJSON bool) error {
 		return err
 	}
 
-	fmt.Fprintf(stdout, "%s  %s  %s/%s  %s  until %s\n%s\n", a.ID, a.State, a.Listener, a.Scope, a.Endpoint, a.Expires, a.Effects.Summary)
+	// What's asked first, then the sentence with the names the client chose
+	printLine(stdout, "%s  %s  %s/%s  %s  until %s", a.ID, a.State, a.Listener, a.Scope, a.Endpoint, a.Expires)
+	printLine(stdout, "  request key %s", a.Key)
 
 	for _, x := range a.Effects.Asks {
-		fmt.Fprintf(stdout, "  asks %s %s at %s (%s)\n", x.Kind, x.Value, x.Field, x.Policy)
+		printLine(stdout, "  asks %s %s at %s (%s)", x.Kind, x.Value, x.Field, x.Policy)
 	}
+
+	printLine(stdout, "  %s", a.Effects.Summary)
 
 	if a.Decided != nil {
 		who := "a peer the socket didn't name"
@@ -173,12 +173,19 @@ func printApproval(stdout io.Writer, answer []byte, asJSON bool) error {
 			who += " (" + a.Decided.By + ")"
 		}
 
-		fmt.Fprintf(stdout, "  decided at %s by %s\n", a.Decided.At, who)
+		printLine(stdout, "  decided at %s by %s", a.Decided.At, who)
 	}
 
-	fmt.Fprintf(stdout, "  request key %s\n", a.Key)
-
 	return nil
+}
+
+// maxPrinted bounds a line a command prints.
+const maxPrinted = 8 << 10
+
+// printLine prints one line, safe to show whatever is in it: the gate that answers may be an earlier
+// one, which doesn't escape what a client chose.
+func printLine(stdout io.Writer, format string, args ...any) {
+	fmt.Fprintln(stdout, gate.Shown(fmt.Sprintf(format, args...), maxPrinted))
 }
 
 func adminAddress(c *config.Config) string {

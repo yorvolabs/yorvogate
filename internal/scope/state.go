@@ -302,7 +302,7 @@ func writeState(path string, held map[string]claims, removing map[string]time.Ti
 
 	tmp, err := os.CreateTemp(dir, ".yorvogate-state-*")
 	if err != nil {
-		return fmt.Errorf("state file %s: %w", path, err)
+		return fmt.Errorf("state file %s: %w", path, cause(err))
 	}
 
 	defer func() { _ = os.Remove(tmp.Name()) }()
@@ -310,27 +310,27 @@ func writeState(path string, held map[string]claims, removing map[string]time.Ti
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 
-		return fmt.Errorf("state file %s: %w", path, err)
+		return fmt.Errorf("state file %s: %w", path, cause(err))
 	}
 
 	if _, err := tmp.Write(append(content, '\n')); err != nil {
 		_ = tmp.Close()
 
-		return fmt.Errorf("state file %s: %w", path, err)
+		return fmt.Errorf("state file %s: %w", path, cause(err))
 	}
 
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
 
-		return fmt.Errorf("state file %s: %w", path, err)
+		return fmt.Errorf("state file %s: %w", path, cause(err))
 	}
 
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("state file %s: %w", path, err)
+		return fmt.Errorf("state file %s: %w", path, cause(err))
 	}
 
 	if err := os.Rename(tmp.Name(), path); err != nil {
-		return fmt.Errorf("state file %s: %w", path, err)
+		return fmt.Errorf("state file %s: %w", path, cause(err))
 	}
 
 	if d, err := os.Open(dir); err == nil {
@@ -339,6 +339,22 @@ func writeState(path string, held map[string]claims, removing map[string]time.Ti
 	}
 
 	return nil
+}
+
+// cause is a file operation's error without its file's name: a temporary file has another each time, and
+// the same failure must read the same (it's logged when it changes).
+func cause(err error) error {
+	var path *os.PathError
+	if errors.As(err, &path) {
+		return fmt.Errorf("%s: %w", path.Op, path.Err)
+	}
+
+	var link *os.LinkError
+	if errors.As(err, &link) {
+		return fmt.Errorf("%s: %w", link.Op, link.Err)
+	}
+
+	return err
 }
 
 // marshalState is s as JSON, with the members extra kept beside its own. Its own win a clash, which

@@ -34,6 +34,9 @@ type slots struct {
 	wake chan struct{}
 }
 
+// slotsAgain is how often a waiter looks at the limit again.
+const slotsAgain = time.Second
+
 func newSlots(limit func() int) *slots {
 	return &slots{limit: limit, wake: make(chan struct{})}
 }
@@ -52,11 +55,19 @@ func (s *slots) wait(done <-chan struct{}) bool {
 		wake := s.wake
 		s.mu.Unlock()
 
+		// Looked at again now and then: a reload may have raised the limit, with no slot freed
+		again := time.NewTimer(slotsAgain)
+
 		select {
 		case <-wake:
+		case <-again.C:
 		case <-done:
+			again.Stop()
+
 			return false
 		}
+
+		again.Stop()
 	}
 }
 
@@ -125,19 +136,6 @@ func (c *scopeCounts) of(scope string) int {
 	return c.n[scope]
 }
 
-// all is what every scope holds together.
-func (c *scopeCounts) all() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	sum := 0
-	for _, n := range c.n {
-		sum += n
-	}
-
-	return sum
-}
-
 // heldKey holds, in a request's context, what it holds until it's answered (its scope's request
 // slot): ServeHTTP gives it back when the request ends, whichever way.
 type heldKey struct{}
@@ -145,6 +143,31 @@ type heldKey struct{}
 type held struct {
 	mu       sync.Mutex
 	releases []func()
+	// How many keep it past the request's end, and whether that came
+	kept  int
+	ended bool
+}
+
+// keep holds what's held past the request's end, until what it gives is called.
+func (h *held) keep() func() {
+	if h == nil {
+		return func() {}
+	}
+
+	h.mu.Lock()
+	h.kept++
+	h.mu.Unlock()
+
+	return func() {
+		h.mu.Lock()
+		h.kept--
+		last := h.ended && h.kept == 0
+		h.mu.Unlock()
+
+		if last {
+			h.release()
+		}
+	}
 }
 
 func (h *held) add(release func()) {
@@ -155,6 +178,13 @@ func (h *held) add(release func()) {
 
 func (h *held) release() {
 	h.mu.Lock()
+
+	if h.ended = true; h.kept > 0 {
+		h.mu.Unlock()
+
+		return
+	}
+
 	releases := h.releases
 	h.releases = nil
 	h.mu.Unlock()

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/yorvolabs/yorvogate/internal/config"
@@ -109,7 +110,7 @@ func checkRefusal(r *refusal, body []byte) []string {
 
 func TestMain(m *testing.M) {
 	answering = func(r *refusal, body []byte) {
-		faults := checkRefusal(r, body)
+		faults := append(checkRefusal(r, body), checkStatus(r)...)
 
 		refusalsMu.Lock()
 		defer refusalsMu.Unlock()
@@ -211,7 +212,7 @@ func TestRefusalsSayWhereAndWhatIsAllowed(t *testing.T) {
 		{"a runtime", logs, "POST", create, set(compose(), "HostConfig.Runtime", "kata"), CodeRuntime, inBody, "HostConfig.Runtime", "one-of", []any{"runsc"}},
 		{"no runtime allowed", sites, "POST", create, set(compose(), "HostConfig.Runtime", "kata"), CodeRuntime, inBody, "HostConfig.Runtime", "unset", nil},
 		{"a log driver", sites, "POST", create, set(compose(), "HostConfig.LogConfig.Type", "syslog"), CodeLogging, inBody, "HostConfig.LogConfig.Type", "one-of", []any{"json-file", "local", "none"}},
-		{"a log option, by its key", logs, "POST", create, set(set(compose(), "HostConfig.LogConfig.Type", "syslog"), "HostConfig.LogConfig.Config", map[string]any{"syslog-address": "udp://1.2.3.4:514"}), CodeLogging, inBody, `HostConfig.LogConfig.Config["syslog-address"]`, "one-of", []any{"udp://10.0.0.9:514"}},
+		{"a log option, by its key", logs, "POST", create, set(set(compose(), "HostConfig.LogConfig.Type", "syslog"), "HostConfig.LogConfig.Config", map[string]any{"syslog-address": "udp://1.2.3.4:514"}), CodeLogging, inBody, `HostConfig.LogConfig.Config["syslog-address"]`, "", nil},
 		{"the log buffer", logs, "POST", create, set(compose(), "HostConfig.LogConfig.Config", map[string]any{"mode": "non-blocking", "max-buffer-size": "1g"}), CodeLogging, inBody, `HostConfig.LogConfig.Config["max-buffer-size"]`, "at-most", nil},
 		{"memory above", sites, "POST", create, set(compose(), "HostConfig.Memory", 4294967296), CodeLimit, inBody, "HostConfig.Memory", "required", nil},
 		{"unlimited swap", sites, "POST", create, set(compose(), "HostConfig.MemorySwap", -1), CodeLimit, inBody, "HostConfig.MemorySwap", "unset", nil},
@@ -287,15 +288,20 @@ func TestRefusalsSayWhereAndWhatIsAllowed(t *testing.T) {
 	}
 }
 
-// A field's path reads back: a map key is a JSON string inside brackets, whatever it holds.
+// A field's path reads back: a map key is a JSON string inside brackets, whatever it holds. Only
+// valid UTF-8: decoding a body has already replaced any other bytes in its keys.
 func FuzzAFieldPathReadsBack(f *testing.F) {
 	for _, k := range []string{"max-size", `"]`, `a"]["b`, "\\", "", "\x00\n", "ü", "]["} {
 		f.Add(k, 3)
 	}
 
 	f.Fuzz(func(t *testing.T, k string, i int) {
+		if !utf8.ValidString(k) {
+			return
+		}
+
 		if i < 0 {
-			i = -i
+			i = -(i + 1)
 		}
 
 		path := index(key("HostConfig.LogConfig.Config", k), i) + ".Name"

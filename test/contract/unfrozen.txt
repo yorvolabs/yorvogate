@@ -1,0 +1,21 @@
+# What YorvoGate has that no release's frozen contract holds, each with why: <what> | <why>. A code, a
+# route or a setting is in a release's folder or here. This file isn't frozen: a row goes once a release
+# freezes what it names.
+#
+# The limits below have no setting, so nothing in a configuration says them. Each keeps YorvoGate's own memory
+# and time bounded, far above what Docker's clients send. A 1.x may raise one, or lower one to answer an attack.
+limit a create's or an update's body, when body_limit is larger: 4 MiB | bounds how much one request's JSON costs to read
+limit a filter's values that name objects: 100 | each is one question to Docker
+limit an image archive's entries: 10000 | bounds the check's memory
+limit an image archive's JSON: 4 MiB a file, 64 MiB in all, 8 indexes deep | bounds the check's memory
+limit an image archive's check: 10 minutes | a load holds its turn while it's checked
+limit an answer of Docker's read whole: 16 MiB; a list's entry: 32 MiB; an image list's: 1 MiB | bounds memory, whatever Docker answers
+limit a refusal's problems: 32, its text 8 KiB | the refusal's schema says truncated
+limit asks that wait: 256 in all | a person can't answer more; approvals.pending is each scope's
+limit a listener's connections that are no scope's yet: 256 | limits.connections is each scope's
+limit an image upload's least rate: 1 MiB a minute | a slow upload would hold the spool from the others
+limit a load's waits: 30 seconds for room in the spool, 10 minutes for its turn | a client waits, or tries again
+limit each forwarded header's length (internal/gate/headers.go) | each is far above what Docker's clients send in it
+limit how long an expired scope's containers have to stop: 30 seconds for all, 10 for each, 8 at once | it bounds how long they run on
+limit a webhook's post: 64 KiB | an ask is a few KiB
+limit a scope file: 1 MiB | a few hundred bytes are enough for one

@@ -44,6 +44,15 @@ var forwardedHeaders = map[string]header{
 // The endpoints that switch protocols (exec.start when it attaches)
 var upgrades = []string{"container.attach", "container.attach-websocket", "exec.start"}
 
+// upgradesTo is the protocol Docker switches an endpoint's stream to, whatever a request asks for.
+func upgradesTo(endpoint string) string {
+	if endpoint == "container.attach-websocket" {
+		return "websocket"
+	}
+
+	return "tcp"
+}
+
 // forwarded returns the headers Docker gets for a scope's request to an endpoint, and the names of
 // those it doesn't (YorvoGate's own aside); or why the request is refused.
 //
@@ -83,6 +92,10 @@ func forwarded(given http.Header, endpoint string, upgrading bool) (http.Header,
 	}
 
 	if upgrading && out.Get("Upgrade") != "" {
+		if to := upgradesTo(endpoint); !strings.EqualFold(out.Get("Upgrade"), to) {
+			return nil, nil, refuse(http.StatusBadRequest, CodeUpgradeOnly, at(inHeader, "Upgrade"), allowRequired(to), "%s upgrades to %s only", endpoint, to)
+		}
+
 		out.Set("Connection", "Upgrade")
 	} else {
 		out.Del("Upgrade")

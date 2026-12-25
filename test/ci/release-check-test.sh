@@ -1,6 +1,7 @@
 #!/bin/sh
 # Tests release-check.sh's tags on a made-up repository: signed by a made-up signer, on main or on
-# their own release/X.Y, in the changelog, and from 1.x on after v1.0.0-rc.1.
+# their own release/X.Y, in the changelog, and 1.0.0's candidates, 1.0.0 and later releases in
+# their order.
 set -eu
 
 script=$(cd "$(dirname "$0")/../.." && pwd)/.github/release-check.sh
@@ -68,9 +69,29 @@ passes v1.0.0-rc.1
 # A release whose commit is before 1.0.0-rc.1's
 git tag -d v1.0.0 > /dev/null
 git push -q origin :refs/tags/v1.0.0
+tag v1.1.0
+refused v1.1.0 "v1.1.0 needs v1.0.0 before it"
+git tag -d v1.1.0 > /dev/null
+git push -q origin :refs/tags/v1.1.0
 git tag -s v1.0.0 -m v1.0.0 "$early"
 git push -q origin refs/tags/v1.0.0
 refused v1.0.0
+
+# A 1.0.0 whose contract isn't its last candidate's, then one whose contract is
+git tag -d v1.0.0 v1.0.0-rc.2 > /dev/null
+git push -q origin :refs/tags/v1.0.0 :refs/tags/v1.0.0-rc.2
+mkdir -p test/contract/1.0
+echo a.code > test/contract/1.0/codes.txt
+commit 0.6.0 1.0.0 1.0.0-rc.2 1.0.0-rc.1 1.1.0 contract
+tag v1.0.0
+refused v1.0.0 "v1.0.0 doesn't have 1.0's contract as its last candidate has it"
+git tag -d v1.0.0 > /dev/null
+git push -q origin :refs/tags/v1.0.0
+tag v1.0.0-rc.2
+passes v1.0.0-rc.2
+if ! grep -qF '+a.code' "$tmp/out"; then fail "v1.0.0-rc.2's contract, changed since the candidate before, isn't printed"; fi
+tag v1.0.0
+passes v1.0.0
 
 commit 0.6.0 1.0.0 1.0.0-rc.2 1.0.0-rc.1 1.1.0 latest
 tag v1.1.0

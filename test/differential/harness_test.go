@@ -27,7 +27,8 @@ import (
 const token = "a-long-random-token-0123456789abcdef"
 
 // The suite's configuration and scopes are 1.0's (what it decides there, every 1.x decides): jane,
-// the scope its requests are sent as, and blog, its neighbour, whose objects are in the world.
+// the scope its requests are sent as, and blog, its neighbour, whose objects are in the world, and
+// jane-shop, whose names nest in jane's.
 const inputs = "../contract/1.0/inputs/differential/"
 
 // suite is a scoped gate in front of the recording daemon.
@@ -70,7 +71,7 @@ func startGate(t testing.TB, upstream string) (string, *scope.Registry) {
 		return strings.NewReplacer("{token_sha256}", hex.EncodeToString(sum[:]), "{upstream}", upstream, "{scopes}", scopes, "{spool}", t.TempDir()).Replace(string(content))
 	}
 
-	for _, name := range []string{"jane", "blog"} {
+	for _, name := range []string{"jane", "blog", "jane-shop"} {
 		if err := os.WriteFile(filepath.Join(scopes, name+".json"), []byte(read(name+".json")), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -102,7 +103,7 @@ func startGate(t testing.TB, upstream string) (string, *scope.Registry) {
 	}
 
 	g := gate.New(c, c.Listeners[0], gate.NewUpstream(c, log), registry, defaults, gate.NewSpool(c), log)
-	front := httptest.NewServer(gate.NewServer(g).Handler)
+	front := httptest.NewServer(gate.NewServer(g, nil).Handler)
 	t.Cleanup(front.Close)
 
 	return strings.TrimPrefix(front.URL, "http://"), registry

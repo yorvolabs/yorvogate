@@ -3,5 +3,7 @@
 	"token_sha256": "{token_sha256}",
 	"owner": {"label": "com.docker.compose.project", "value": "jane"},
 	"prefixes": ["jane-", "jane_"],
-	"images": ["quire-sites/jane/"]
+	"images": ["quire-sites/jane/"],
+	"networks": {"edge": {"aliases": ["jane.example.com"]}, "proxy": {}},
+	"builders": ["buildkit-jane"]
 }

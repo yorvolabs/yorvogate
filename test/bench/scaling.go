@@ -57,7 +57,7 @@ func scale(o options, n, samples int, withRescan bool) (Scaling, *Rescan, error)
 
 	defer g.stop()
 
-	tokens, err := refusals(g, samples, func(name string) *http.Client { return tokenClient(g.tcp, name) })
+	tokens, err := refusals(g, samples, func(name string) *http.Client { return tokenClient(g.tcp, "t"+name) })
 	if err != nil {
 		return Scaling{}, nil, fmt.Errorf("%d scopes, tokens: %w", n, err)
 	}

@@ -104,16 +104,18 @@ func janeFile(token string) string {
 }
 
 type statusAnswer struct {
-	Version    int
-	Generation uint64
-	Listener   string
-	Scope      string
-	FileSHA256 string `json:"file_sha256"`
-	State      string
-	Reason     string
-	Matched    *bool
-	Taken      []Taken
-	Expiry     *struct {
+	Version     int
+	Generation  uint64
+	Listener    string
+	Scope       string
+	FileSHA256  string `json:"file_sha256"`
+	State       string
+	Reason      string
+	SocketError string `json:"socket_error"`
+	Matched     *bool
+	Taken       []Taken
+	Withdrawn   []Withdrawn
+	Expiry      *struct {
 		At       string
 		OnExpiry string `json:"on_expiry"`
 		Phase    string

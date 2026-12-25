@@ -31,9 +31,9 @@ type Metrics struct {
 	gauges   []gauge
 
 	authLog *authLimiter
-	// The refused lines of a scope past its limits (limits.requests, limits.connections), limited the
-	// same way, by scope
-	limitLog *authLimiter
+	// The refused lines of a scope past its limits (limits.requests, limits.connections), a scope's
+	// others, and those that are no scope's: each kind apart, so none hides another
+	limitLog, refusedLog, strangerLog *refusedLimiter
 }
 
 // labels are a sample's, as name=value pairs in a fixed order (a map key).
@@ -93,7 +93,7 @@ var metricHelp = map[string]string{
 	"yorvogate_streams_open":               "Streams open (requests upgraded to a connection), by listener.",
 	"yorvogate_requests_in_flight":         "Scoped requests in flight (streams included), by listener; by scope too with admin.scope_labels. What limits.requests bounds, per scope.",
 	"yorvogate_auth_log_dropped_total":     "auth failed log lines dropped by the per-source and global limits.",
-	"yorvogate_limit_log_dropped_total":    "refused log lines of scopes past their limits dropped by the per-scope and global limits.",
+	"yorvogate_limit_log_dropped_total":    "refused log lines dropped by their limits.",
 	"yorvogate_config_reloads_total":       "Reloads of the configuration (SIGHUP), by result: reloaded or refused.",
 	"yorvogate_config_last_reload_success": "Whether the last reload of the configuration was taken (1 before any).",
 	"yorvogate_expiry_removals_total":      "Objects of expired scopes removed (on_expiry: remove), by kind (container, network, volume) and result: removed or failed.",
@@ -110,7 +110,9 @@ func NewMetrics(scopeLabels bool) *Metrics {
 		streams:     map[string]int64{},
 		inflight:    map[labels]int64{},
 		authLog:     newAuthLimiter(),
-		limitLog:    newAuthLimiter(),
+		limitLog:    newRefusedLimiter(2 * refusedLinesPerCode),
+		refusedLog:  newRefusedLimiter(refusedLinesPerClient),
+		strangerLog: newRefusedLimiter(refusedLinesPerClient),
 	}
 }
 
@@ -224,20 +226,29 @@ func (m *Metrics) authFailed(listener, cause string) {
 	m.add("yorvogate_auth_failures_total", labelsOf("listener", listener, "cause", cause), 1)
 }
 
-// limitLogged tells whether a refused line of a scope past its limits may be logged (and what was
-// dropped before), counting a dropped one: a scope refused thousands of times a second doesn't flood
-// the log.
-func (m *Metrics) limitLogged(scope string, now time.Time) (bool, int) {
+// refusedLogged tells whether a refused line may be logged (and what was dropped before), counting a
+// dropped one. A scope past its limits has a limiter apart: its refusals are cheap, and many. So have
+// clients that are no scope: there can be any number of them.
+func (m *Metrics) refusedLogged(who refusedClient, code Code, now time.Time) (bool, []droppedLines) {
 	if m == nil {
-		return true, 0
+		return true, nil
 	}
 
-	ok, dropped := m.limitLog.allow("scope="+scope, now)
+	limiter := m.refusedLog
+
+	switch {
+	case who.scope == "":
+		limiter = m.strangerLog
+	case code == CodeScopeRequests || code == CodeScopeConnections:
+		limiter = m.limitLog
+	}
+
+	ok, before := limiter.allow(who, code, now)
 	if !ok {
 		m.add("yorvogate_limit_log_dropped_total", "", 1)
 	}
 
-	return ok, dropped
+	return ok, before
 }
 
 // authLimit tells whether an auth failed line may be logged (and what was dropped before), counting
@@ -420,7 +431,7 @@ func (m *Metrics) FlushAuthLog(log *slog.Logger) {
 		log.Warn("auth failed lines dropped", "log_version", LogVersion, "dropped", dropped)
 	}
 
-	if dropped := m.limitLog.flush(time.Now()); dropped > 0 {
-		log.Warn("refused lines dropped", "log_version", LogVersion, "dropped", dropped)
-	}
+	logDropped(log, m.limitLog.flush(time.Now()))
+	logDropped(log, m.refusedLog.flush(time.Now()))
+	logDropped(log, m.strangerLog.flush(time.Now()))
 }

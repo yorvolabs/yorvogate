@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -46,6 +47,41 @@ func TestVersionAsJSON(t *testing.T) {
 	want := `{"version":"dev","api":{"min":"` + config.Lowest.String() + `","max":"` + config.Highest.String() + `"}}` + "\n"
 	if out.String() != want {
 		t.Fatalf("%q, want %q", out.String(), want)
+	}
+}
+
+// What every user of the host can write is a warning, each file and folder once.
+func TestCheckWarnsOfWhatEveryUserCanWrite(t *testing.T) {
+	dir := t.TempDir()
+	scopes, sockets, configFile := filepath.Join(dir, "scopes"), filepath.Join(dir, "s"), filepath.Join(dir, "yorvogate.yaml")
+	_ = os.Mkdir(scopes, 0o700)
+	_ = os.Mkdir(sockets, 0o700)
+	_ = os.WriteFile(configFile, []byte("version: 1\nupstream: unix:///var/run/docker.sock\nlisteners:\n  - {name: sites, scope_sockets: "+sockets+", mode: scoped, scopes: "+scopes+"}\n"), 0o600)
+
+	warned := func() string {
+		var out, errs bytes.Buffer
+		if code := run([]string{"check", "--config", configFile}, &out, &errs); code != 0 {
+			t.Fatalf("%d %s", code, errs.String())
+		}
+
+		return out.String()
+	}
+
+	if got := warned(); strings.Contains(got, "every user on the host") {
+		t.Errorf("only its owner's: %s", got)
+	}
+
+	for path, mode := range map[string]os.FileMode{scopes: 0o777, sockets: 0o777, configFile: 0o666} {
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got := warned()
+	for _, want := range []string{"the configuration file " + configFile + " can be written by every user on the host (mode 0666)", "the scopes folder " + scopes + " can", "the scope_sockets folder " + sockets + " can"} {
+		if strings.Count(got, "warning: "+want) != 1 {
+			t.Errorf("no %q in %s", want, got)
+		}
 	}
 }
 
@@ -163,6 +199,23 @@ func TestUsage(t *testing.T) {
 	if run(nil, &out, &errs) != 2 || run([]string{"open"}, &out, &errs) != 2 || run([]string{"check", "--nope"}, &out, &errs) != 2 {
 		t.Fatal("usage errors exit 2")
 	}
+
+	// A command's help is of its own flags, with their defaults, whatever was given before --help
+	for command, taken := range commandFlags {
+		var help bytes.Buffer
+		_ = run([]string{command, "--help"}, io.Discard, &help)
+
+		for _, f := range []string{"config", "docker", "json", "by"} {
+			if got := strings.Contains(help.String(), "  -"+f); got != slices.Contains(taken, f) {
+				t.Errorf("%s --help: -%s %v\n%s", command, f, got, help.String())
+			}
+		}
+	}
+
+	var help bytes.Buffer
+	if _ = run([]string{"check", "--config", "/x.yaml", "--help"}, io.Discard, &help); !strings.Contains(help.String(), `(default "/etc/yorvogate/yorvogate.yaml")`) {
+		t.Errorf("check --help: %s", help.String())
+	}
 }
 
 // serve answers on its listeners (a stale socket replaced, the new one its group's only), and stops
@@ -246,6 +299,49 @@ func TestServeRefusesABadConfiguration(t *testing.T) {
 
 	if err := serve(context.Background(), configFile, slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil {
 		t.Fatal("it started")
+	}
+}
+
+// A socket that's really in a scope_sockets folder, by a symbolic link, is refused by check, at the start
+// and by a reload.
+func TestALinkIntoAScopeSocketsFolderIsRefused(t *testing.T) {
+	noScans(t)
+
+	dir := shortDir(t)
+	docker := fakeDocker(t, dir)
+	scopes, sockets, link := filepath.Join(dir, "scopes"), filepath.Join(dir, "s"), filepath.Join(dir, "link")
+	_ = os.Mkdir(scopes, 0o700)
+	_ = os.Mkdir(sockets, 0o700)
+
+	if err := os.Symlink(sockets, link); err != nil {
+		t.Fatal(err)
+	}
+
+	head := "version: 1\nupstream: unix://" + docker + "\nspool: {dir: " + dir + "/spool}\nlisteners:\n  - {name: sites, scope_sockets: " + sockets + ", mode: scoped, scopes: " + scopes + "}\n"
+	bad := head + "  - {name: ops, address: 'unix://" + link + "/ops.sock', mode: trusted, allow: {system: read}}\n"
+	want := "is in listener sites's scope_sockets folder"
+
+	configFile := filepath.Join(dir, "bad.yaml")
+	_ = os.WriteFile(configFile, []byte(bad), 0o600)
+
+	var out, errs bytes.Buffer
+	if code := run([]string{"check", "--config", configFile}, &out, &errs); code != 1 || !strings.Contains(errs.String(), want) {
+		t.Errorf("check: %d %s", code, errs.String())
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := serve(ctx, configFile, slog.New(slog.DiscardHandler)); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("serve: %v", err)
+	}
+
+	r := start(t, dir, head)
+	r.write(t, bad)
+	hup(t)
+
+	if l := r.log.wait(t, 1, msg("configuration not reloaded")); !strings.Contains(l["reason"].(string), want) {
+		t.Errorf("reload: %v", l)
 	}
 }
 
@@ -502,8 +598,8 @@ func TestCheckListsEgressLeaks(t *testing.T) {
 	answers := map[string]string{
 		"/info":                  `{"SecurityOptions": ["name=apparmor,profile=default", "name=seccomp,profile=builtin", "name=cgroupns"], "DefaultRuntime": "runc"}`,
 		"/containers/json":       `[{"Id": "a1"}, {"Id": "a2"}]`,
-		"/containers/a1/json":    `{"Id": "a1", "Name": "/ana-web-1", "Config": {}, "HostConfig": {"NetworkMode": "ana_default", "MaskedPaths": ["/proc/kcore"], "ReadonlyPaths": ["/proc/sys"]}, "NetworkSettings": {"Networks": {"ana_default": {"NetworkID": "n1"}}}}`,
-		"/containers/a2/json":    `{"Id": "a2", "Name": "/ana-tool-1", "Config": {}, "HostConfig": {"NetworkMode": "ana_internal", "MaskedPaths": ["/proc/kcore"], "ReadonlyPaths": ["/proc/sys"]}, "NetworkSettings": {"Networks": {"ana_internal": {"NetworkID": "n2"}}}}`,
+		"/containers/a1/json":    `{"Id": "a1", "Name": "/ana-web-1", "Config": {}, "HostConfig": {"NetworkMode": "ana_default", "MaskedPaths": ["/proc/acpi", "/proc/asound", "/proc/kcore", "/proc/keys", "/proc/latency_stats", "/proc/sched_debug", "/proc/scsi", "/proc/timer_list", "/proc/timer_stats", "/sys/firmware"], "ReadonlyPaths": ["/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"]}, "NetworkSettings": {"Networks": {"ana_default": {"NetworkID": "n1"}}}}`,
+		"/containers/a2/json":    `{"Id": "a2", "Name": "/ana-tool-1", "Config": {}, "HostConfig": {"NetworkMode": "ana_internal", "MaskedPaths": ["/proc/acpi", "/proc/asound", "/proc/kcore", "/proc/keys", "/proc/latency_stats", "/proc/sched_debug", "/proc/scsi", "/proc/timer_list", "/proc/timer_stats", "/sys/firmware"], "ReadonlyPaths": ["/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"]}, "NetworkSettings": {"Networks": {"ana_internal": {"NetworkID": "n2"}}}}`,
 		"/networks/n1":           `{"Id": "n1", "Name": "ana_default", "Internal": false}`,
 		"/networks/ana_default":  `{"Id": "n1", "Name": "ana_default", "Internal": false}`,
 		"/networks/n2":           `{"Id": "n2", "Name": "ana_internal", "Internal": true}`,
@@ -768,7 +864,7 @@ func TestTheStateFileLogLevel(t *testing.T) {
 			}
 
 			var out bytes.Buffer
-			report(&config.Config{}, registry, map[string]string{}, nil, slog.New(slog.NewJSONHandler(&out, nil)))
+			report(&config.Config{}, registry, map[string]string{}, slog.New(slog.NewJSONHandler(&out, nil)))
 
 			var line struct {
 				Level  string `json:"level"`
@@ -814,8 +910,8 @@ func TestTheStateFilesKeptFieldsAreLoggedOnce(t *testing.T) {
 
 	var out bytes.Buffer
 	reported := map[string]string{}
-	report(&config.Config{}, registry, reported, nil, slog.New(slog.NewJSONHandler(&out, nil)))
-	report(&config.Config{}, registry, reported, nil, slog.New(slog.NewJSONHandler(&out, nil)))
+	report(&config.Config{}, registry, reported, slog.New(slog.NewJSONHandler(&out, nil)))
+	report(&config.Config{}, registry, reported, slog.New(slog.NewJSONHandler(&out, nil)))
 
 	var kept []string
 	for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {

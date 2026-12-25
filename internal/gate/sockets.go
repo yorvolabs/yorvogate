@@ -4,13 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	stdlog "log"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -19,9 +23,11 @@ import (
 )
 
 // NewServer serves a listener's requests, with the limits every listener has. A unix connection's
-// peer user is read once, as it's accepted, for its requests to be decided on.
-func NewServer(h http.Handler) *http.Server {
+// peer user is read once, as it's accepted, for its requests to be decided on. What the server says itself
+// (a handler's panic, a TLS handshake that failed) goes to log, each on one line (nil: Go's own log).
+func NewServer(h http.Handler, log *slog.Logger) *http.Server {
 	return &http.Server{
+		ErrorLog:          serverLog(log),
 		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
@@ -39,6 +45,32 @@ func NewServer(h http.Handler) *http.Server {
 			return ctx
 		},
 	}
+}
+
+// serverLog is a server's own log, written to log.
+func serverLog(log *slog.Logger) *stdlog.Logger {
+	if log == nil {
+		return nil
+	}
+
+	return stdlog.New(serverLines{log}, "", 0)
+}
+
+type serverLines struct{ log *slog.Logger }
+
+func (s serverLines) Write(line []byte) (int, error) {
+	said := strings.TrimSpace(string(line))
+	if !strings.Contains(said, "panic serving") {
+		s.log.Info(said)
+
+		return len(line), nil
+	}
+
+	// Its stack line by line: a list has more room in the log than one text
+	first, stack, _ := strings.Cut(said, "\n")
+	s.log.Error(first, "stack", strings.Split(strings.ReplaceAll(stack, "\t", ""), "\n"))
+
+	return len(line), nil
 }
 
 // peerKey carries, in the context of a request that came over a unix connection, its peer's user ID.
@@ -88,11 +120,6 @@ func peerUID(c net.Conn) (uint32, bool) {
 	return cred.Uid, true
 }
 
-// bodyReadTimeout bounds how long YorvoGate waits for a non-stream request body (a small JSON value
-// it checks): long enough for a slow link, short enough that a trickled body can't hold a connection
-// open indefinitely.
-var bodyReadTimeout = 30 * time.Second
-
 // MaxConnections is how many connections a listener at an address accepts at once that are no
 // scope's: all of a trusted listener's, and a token or mTLS listener's until their first request
 // authenticates (then each is its scope's, under limits.connections). A scope's socket accepts its
@@ -106,8 +133,15 @@ var umask sync.Mutex
 // umask that leaves it its owner's only until its group and mode are set, so no one else can
 // connect in between. A stale socket at the path is replaced; any other file is left, and is an
 // error.
+//
+// A socket another process still serves is left alone, and an error; one nobody serves is replaced. When
+// the listener closes, its file goes only if it's still its own: another gate's may be there by then.
 func Listen(path string, gid int) (net.Listener, error) {
 	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSocket != 0 {
+		if err := unserved(path); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+
 		_ = os.Remove(path)
 	}
 
@@ -120,6 +154,17 @@ func Listen(path string, gid int) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	listener.(*net.UnixListener).SetUnlinkOnClose(false)
+
+	file, err := os.Lstat(path)
+	if err != nil {
+		_ = listener.Close()
+
+		return nil, err
+	}
+
+	listener = &ownSocket{Listener: listener, path: path, file: file}
 
 	if gid >= 0 {
 		if err := os.Lchown(path, -1, gid); err != nil {
@@ -157,6 +202,54 @@ func Group(l config.Listener) (int, error) {
 	return strconv.Atoi(id)
 }
 
+// unserved is nil when no process accepts connections on a unix socket, which only a refused connection
+// says; else why the socket can't be replaced.
+func unserved(path string) error {
+	conn, err := net.DialTimeout("unix", path, time.Second)
+
+	switch {
+	case err == nil:
+		_ = conn.Close()
+
+		return errors.New("another process serves this socket")
+	case errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, os.ErrNotExist):
+		return nil
+	case errors.Is(err, os.ErrPermission):
+		return errors.New("this socket is another user's, so whether a process serves it can't be told: if no YorvoGate is running, remove the file")
+	default:
+		return fmt.Errorf("whether another process serves this socket can't be told: %w", err)
+	}
+}
+
+// ownSocket is a unix socket's listener that knows its file from another's at the same path, by its
+// device and inode.
+type ownSocket struct {
+	net.Listener
+
+	path string
+	file os.FileInfo
+	once sync.Once
+}
+
+// inPlace tells whether the file at its path is still its own.
+func (l *ownSocket) inPlace() bool {
+	now, err := os.Lstat(l.path)
+
+	return err == nil && os.SameFile(l.file, now)
+}
+
+// Close closes the listener, and removes its file if it's still its own.
+func (l *ownSocket) Close() error {
+	// Before the socket stops: until then no other process takes its place
+	l.once.Do(func() {
+		if l.inPlace() {
+			_ = os.Remove(l.path)
+		}
+	})
+
+	return l.Listener.Close()
+}
+
 // Sockets are a socket-bound listener's: one socket per valid scope, "<scope>.sock" in its folder.
 // A request on a socket is that scope's. Scan makes the sockets of new scopes, and closes those of
 // scopes removed or no longer valid, connections and streams included.
@@ -170,7 +263,9 @@ type Sockets struct {
 	open map[string]*boundSocket
 	// Why each scope file that isn't valid isn't, as last logged
 	reported map[string]string
-	stopped  bool
+	// The scopes whose socket the last scan couldn't open, and why
+	failing map[string]string
+	stopped bool
 	// Serve's errors (a socket that stopped accepting)
 	failed chan error
 }
@@ -178,6 +273,29 @@ type Sockets struct {
 type boundSocket struct {
 	server   *http.Server
 	listener *tracked
+	own      *ownSocket
+	// The scope's socket before this one, whose file was taken away: it accepts nothing, and its
+	// connections go on
+	older *boundSocket
+}
+
+// inPlace tells whether the socket's file is still there, and its own.
+func (b *boundSocket) inPlace() bool { return b.own == nil || b.own.inPlace() }
+
+// stop stops accepting: the connections stay open.
+func (b *boundSocket) stop() {
+	for ; b != nil; b = b.older {
+		b.listener.stop()
+	}
+}
+
+// withConnections is the socket, or the first older one, that has connections; nil when none has.
+func (b *boundSocket) withConnections() *boundSocket {
+	for b != nil && b.listener.count() == 0 {
+		b = b.older
+	}
+
+	return b
 }
 
 // NewSockets prepares a socket-bound listener's sockets; Scan makes them.
@@ -236,10 +354,6 @@ func (s *Sockets) Scan() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.stopped {
-		return nil
-	}
-
 	for name, socket := range s.open {
 		if valid[name] {
 			continue
@@ -257,16 +371,36 @@ func (s *Sockets) Scan() error {
 		}
 	}
 
+	// Stopping: none is opened
+	if s.stopped {
+		return nil
+	}
+
 	var failed []error
 
+	s.failing = map[string]string{}
+
 	for _, name := range names {
-		if _, ok := s.open[name]; ok || expired[name] {
+		if expired[name] {
 			continue
+		}
+
+		if socket, ok := s.open[name]; ok {
+			if socket.inPlace() {
+				continue
+			}
+
+			// Said once, however many scans it takes
+			if !socket.listener.isClosed() {
+				s.log.Warn("the socket's file was removed or replaced: it's opened again", "scope", name)
+				socket.listener.stop()
+			}
 		}
 
 		if err := s.serve(name); err != nil {
 			// Tried again at the next scan
 			failed = append(failed, fmt.Errorf("scope %s's socket: %w", name, err))
+			s.failing[name] = err.Error()
 		}
 	}
 
@@ -283,7 +417,18 @@ func (s *Sockets) Scan() error {
 		}
 	}
 
+	// For the scope status, from the next Publish on
+	s.gate.registry.SocketsFailed(s.gate.listener.Name, maps.Clone(s.failing))
+
 	return errors.Join(failed...)
+}
+
+// Failing is the listener's name, and its scopes whose socket the last scan couldn't open.
+func (s *Sockets) Failing() (string, []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.gate.listener.Name, slices.Sorted(maps.Keys(s.failing))
 }
 
 // StartRemovals starts the removals due of the listener's expired scopes (see Gate.StartRemovals).
@@ -308,12 +453,13 @@ func (s *Sockets) serve(name string) error {
 
 		return 0
 	}))
-	server := NewServer(s.gate)
+	server := NewServer(s.gate, s.log)
 	server.BaseContext = func(net.Listener) context.Context {
 		return context.WithValue(t.ctx, boundKey{}, name)
 	}
 
-	s.open[name] = &boundSocket{server: server, listener: t}
+	own, _ := listener.(*ownSocket)
+	s.open[name] = &boundSocket{server: server, listener: t, own: own, older: s.open[name].withConnections()}
 
 	go func() {
 		if err := server.Serve(t); !errors.Is(err, http.ErrServerClosed) && !t.isClosed() {
@@ -329,31 +475,31 @@ func (s *Sockets) serve(name string) error {
 	return nil
 }
 
-// Shutdown closes every socket: requests that are being answered may finish until the context
-// ends; streams are closed then.
-func (s *Sockets) Shutdown(ctx context.Context) {
-	s.Drain(ctx, "shutdown")
-}
-
 // Drain stops accepting at once (every socket's file goes), waits until the listener's requests and
 // streams have ended or the context ends, then closes what's still open, its streams logged with why.
 func (s *Sockets) Drain(ctx context.Context, why string) {
 	s.mu.Lock()
 	s.stopped = true
-	open := s.open
-	s.open = map[string]*boundSocket{}
-	s.mu.Unlock()
 
-	for _, socket := range open {
+	for _, socket := range s.open {
 		// Closing its listener removes its file: a client fails at once, rather than waiting; and
 		// its keep-alive connections take no new request
-		socket.listener.stop()
+		socket.stop()
 
-		go func() { _ = socket.server.Shutdown(ctx) }()
+		for b := socket; b != nil; b = b.older {
+			go func() { _ = b.server.Shutdown(ctx) }()
+		}
 	}
+	s.mu.Unlock()
 
 	_ = s.gate.Idle(ctx)
 	s.gate.Closing(why)
+
+	// Those a scan didn't close meanwhile, their scopes gone or expired
+	s.mu.Lock()
+	open := s.open
+	s.open = map[string]*boundSocket{}
+	s.mu.Unlock()
 
 	for _, socket := range open {
 		socket.close()
@@ -373,8 +519,10 @@ func settle(g *Gate) {
 // close stops a socket at once: its file goes, and every connection on it (streams included) is
 // closed.
 func (b *boundSocket) close() {
-	_ = b.server.Close()
-	b.listener.closeAll()
+	for ; b != nil; b = b.older {
+		_ = b.server.Close()
+		b.listener.closeAll()
+	}
 }
 
 // Tracked is a listener that knows the connections it accepted, upgraded ones (streams) included,
@@ -464,6 +612,14 @@ func (t *tracked) isClosed() bool {
 	defer t.mu.Unlock()
 
 	return t.closed
+}
+
+// count is how many connections it has open.
+func (t *tracked) count() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	return len(t.conns)
 }
 
 func (t *tracked) closeAll() {

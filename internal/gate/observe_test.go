@@ -169,13 +169,24 @@ func TestMetrics(t *testing.T) {
 		admin := httptest.NewServer(Admin(NewLive(g.config, ""), m, defaults, g.registry, g.spool, nil))
 		t.Cleanup(admin.Close)
 
-		res, err := http.Get(admin.URL + "/metrics")
-		if err != nil {
-			t.Fatal(err)
-		}
+		// An authentication failure is counted after its answer, whose time then tells nothing of the cause
+		var res *http.Response
 
-		body, _ := io.ReadAll(res.Body)
-		_ = res.Body.Close()
+		var body []byte
+
+		for until := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			var err error
+			if res, err = http.Get(admin.URL + "/metrics"); err != nil {
+				t.Fatal(err)
+			}
+
+			body, _ = io.ReadAll(res.Body)
+			_ = res.Body.Close()
+
+			if strings.Contains(string(body), `yorvogate_auth_failures_total{listener="sites",cause="wrong-token"}`) || time.Now().After(until) {
+				break
+			}
+		}
 
 		if ct := res.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/plain; version=0.0.4") {
 			t.Errorf("Content-Type %q", ct)

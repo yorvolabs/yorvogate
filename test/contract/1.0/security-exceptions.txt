@@ -1,5 +1,7 @@
-# The only file of test/contract/1.0 that 1.x adds to: a request of decisions.txt that a 1.x
-# refuses, because it reaches beyond its scope (a security fix may refuse it in any release, patch
-# included). Each row: <endpoint> | <request> | refuse <status> <code> | <version> | <advisory or none>.
-# The version's CHANGELOG section must have a Breaking (security) entry with the code (and the
+# The only file of test/contract/1.0 that 1.x adds to: what a 1.x refuses that 1.0 allowed, because it
+# reaches beyond its scope (a security fix may refuse it in any release, patch included). Each row:
+#   <endpoint> | <request> | refuse <status> <code> | <version> | <advisory or none> [| <METHOD target body>]
+# The request is one of decisions.txt, or a name of its own with the request itself at the end (sent as jane, its body
+# JSON), or "none: <why no request here shows it>". From 1.0.0 on, each Breaking (security) entry of the changelog has a
+# row of its version (Unreleased until it has one) and its code; and each row its entry, with the code (and the
 # advisory). Rows are only added; a configuration or scope file 1.0 reads is never refused this way.

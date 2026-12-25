@@ -40,15 +40,9 @@ func newLoadLimiter() *loadLimiter {
 	return &loadLimiter{sem: map[string]*loadSlot{}}
 }
 
-// acquire blocks until the scope has no other load in flight, and returns a function that releases
-// the slot. A load is counted before it waits, so a waiting one keeps the entry.
-func (l *loadLimiter) acquire(scope string) func() {
-	release, _ := l.acquireBy(context.Background(), nil, scope)
-
-	return release
-}
-
-// acquireBy is acquire, giving up when expired fires or ctx ends (then it holds nothing).
+// acquireBy blocks until the scope has no other load in flight, and returns a function that releases
+// the slot; it gives up when expired fires or ctx ends (then it holds nothing). A load is counted
+// before it waits, so a waiting one keeps the entry.
 func (l *loadLimiter) acquireBy(ctx context.Context, expired <-chan time.Time, scope string) (func(), error) {
 	l.mu.Lock()
 	slot, ok := l.sem[scope]
@@ -86,22 +80,14 @@ func (l *loadLimiter) acquireBy(ctx context.Context, expired <-chan time.Time, s
 	}, nil
 }
 
-// loading is how many scopes have a load in flight or waiting.
-func (l *loadLimiter) loading() int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	return len(l.sem)
-}
-
 // load checks an image archive before Docker loads it: the names it gives its images must be in the
 // scope's own namespaces, or loading it would replace what another scope (or anything else) runs
 // under that name. The archive is kept in the spool while it's read, then forwarded from there.
 //
-// What a load may hold is bounded before it holds it: its turn (spool.loads, one per scope), its
-// bytes on disk (spool.limit, reserved as they come), what the archive decompresses to and how many
-// entries it has (refused as soon as it passes them, before any name is checked), and time (an
-// upload that goes silent, a check that runs long).
+// What a load may hold is bounded before it holds it: one load per scope, its bytes on disk
+// (spool.limit, reserved as they come), its turn once it's all in (spool.loads), what the archive
+// decompresses to and how many entries it has (refused as soon as it passes them, before any name is
+// checked), and time (an upload that goes silent or trickles, a check that runs long).
 func (s *scoped) load() (err error) {
 	// A refused load gives back its file, bytes and turn at once, not after its refusal is answered
 	// (and held, see longestHold): another scope's load may need them now.
@@ -122,32 +108,25 @@ func (s *scoped) load() (err error) {
 
 	held := &reservation{spool: s.spool, scope: s.scope.Name, limit: s.spoolConfig.Limit}
 
-	release, err := s.spool.turn(s.ctx, s.scope.Name, s.spoolConfig.Loads)
+	release, err := s.spool.alone(s.ctx, s.scope.Name)
 	if err != nil {
 		return err
 	}
 
-	s.cleanup = func() {
-		held.release()
-		release()
-	}
-
-	// Its whole size at once when it says it, or as it comes
-	if s.length > 0 {
-		if err := held.reserve(s.length); err != nil {
-			return err
-		}
-	}
+	s.cleanup = release
 
 	file, err := s.spool.spoolFile()
 	if err != nil {
 		return err
 	}
 
+	endTurn := func() {}
+
 	s.cleanup = func() {
 		_ = file.Close()
 		_ = os.Remove(file.Name())
 		held.release()
+		endTurn()
 		release()
 		onUnspool(s.scope.Name)
 	}
@@ -157,8 +136,19 @@ func (s *scoped) load() (err error) {
 	stream := newStalled(s.stream, s.stream.Close, readDeadline(s.ctx))
 	defer stream.stop()
 
+	held.uploads(stream.end)
+
 	n, err := s.spoolTo(file, stream, held)
+	if ended := held.uploaded(); ended != nil {
+		return ended
+	}
+
 	if err != nil {
+		return err
+	}
+
+	// All in: its turn to be checked and forwarded
+	if endTurn, err = s.takeTurn(); err != nil {
 		return err
 	}
 
@@ -166,11 +156,13 @@ func (s *scoped) load() (err error) {
 		return err
 	}
 
-	names, contents, err := archiveNames(file, archiveBounds{unpacked: s.unpacked(n), deadline: time.Now().Add(loadCheck)})
+	names, contents, err := archiveNames(file, archiveBounds{unpacked: s.unpacked(n), deadline: time.Now().Add(loadCheck), ctx: s.ctx})
 
 	var bound *boundError
 
 	switch {
+	case err != nil && s.ctx.Err() != nil:
+		return refuse(http.StatusBadRequest, CodeLoadUnreadable, at(inBody, ""), nothingAllowed, "image.load: the client went while its archive was checked")
 	case errors.As(err, &bound):
 		return refuse(http.StatusRequestEntityTooLarge, bound.code, at(inBody, ""), nothingAllowed, "image.load: %v", bound)
 	case err != nil:
@@ -198,11 +190,21 @@ func (s *scoped) load() (err error) {
 	return nil
 }
 
-// spoolTo copies the archive into its file, reserving each piece of the budget before it's written
-// (unless the whole was reserved at once). It gives the archive's size.
+// takeTurn waits for the load's turn; what it gives ends the turn, and is never nil.
+func (s *scoped) takeTurn() (func(), error) {
+	end, err := s.spool.turn(s.ctx, s.spoolConfig.Loads)
+	if err != nil {
+		return func() {}, err
+	}
+
+	return end, nil
+}
+
+// spoolTo copies the archive into its file, reserving each piece of the budget before it's written. It
+// gives the archive's size.
 func (s *scoped) spoolTo(file *os.File, stream io.Reader, held *reservation) (int64, error) {
 	buf := make([]byte, 256<<10)
-	reserved := s.length > 0
+	since, came := time.Now(), int64(0)
 
 	var n int64
 
@@ -213,10 +215,8 @@ func (s *scoped) spoolTo(file *os.File, stream io.Reader, held *reservation) (in
 				return n, refuse(http.StatusRequestEntityTooLarge, CodeLoadTooLarge, at(inBody, ""), allowAtMost(s.loadLimit, "bytes"), "image.load: the archive is larger than %d bytes", s.loadLimit)
 			}
 
-			if !reserved {
-				if err := held.reserve(int64(got)); err != nil {
-					return n, err
-				}
+			if err := held.reserve(int64(got)); err != nil {
+				return n, err
 			}
 
 			if _, err := file.Write(buf[:got]); err != nil {
@@ -224,6 +224,15 @@ func (s *scoped) spoolTo(file *os.File, stream io.Reader, held *reservation) (in
 			}
 
 			n += int64(got)
+			came += int64(got)
+		}
+
+		if time.Since(since) >= loadWindow && err == nil {
+			if came < loadLeast {
+				return n, refuse(http.StatusBadRequest, CodeLoadStalled, at(inBody, ""), nothingAllowed, "image.load: the archive arrives too slowly (under %d bytes in %v)", loadLeast, loadWindow)
+			}
+
+			since, came = time.Now(), 0
 		}
 
 		switch {
@@ -251,6 +260,8 @@ const maxEntries = maxDescriptors
 type archiveBounds struct {
 	unpacked int64
 	deadline time.Time
+	// Its request's: nothing is read once its client has gone (nil: never)
+	ctx context.Context
 }
 
 // boundError is an archive past one of its bounds.
@@ -274,6 +285,8 @@ func (b *bounded) Read(p []byte) (int, error) {
 	b.read += int64(n)
 
 	switch {
+	case b.bounds.ctx != nil && b.bounds.ctx.Err() != nil:
+		return n, b.bounds.ctx.Err()
 	case b.read > b.bounds.unpacked:
 		return n, &boundError{CodeLoadUnpacked, fmt.Sprintf("the archive decompresses to more than %d bytes (spool.unpacked, spool.ratio)", b.bounds.unpacked)}
 	case !b.bounds.deadline.IsZero() && time.Now().After(b.bounds.deadline):

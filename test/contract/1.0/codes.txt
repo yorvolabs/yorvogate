@@ -1,66 +1,68 @@
-# The reason codes 1.0 has. Every 1.x has each, with the same meaning; a cause never moves to
-# another code. Codes may be added. Never edited in 1.x.
-approval.denied
-approval.pending
-approval.too-many
-auth.rejected
-body.field-not-allowed
-body.invalid
-body.missing
-body.stalled
-body.too-large
-body.unexpected
-body.unreadable
-daemon.answer-too-large
-daemon.defaults-unread
-daemon.defaults-unsafe
-daemon.unavailable
-daemon.unreachable
-daemon.version-not-served
-gate.undecided
-header.content-type
-header.form-body
-header.too-long
-header.twice
-listener.not-allowed
-load.busy
-load.entries
-load.invalid
-load.spool-full
-load.stalled
-load.too-large
-load.unpacked
-load.unreadable
-policy.builder
-policy.capability
-policy.egress
-policy.exec
-policy.host-access
-policy.image
-policy.limit
-policy.logging
-policy.mount
-policy.namespace
-policy.network
-policy.platform
-policy.registry
-policy.runtime
-policy.security
-query.invalid
-query.not-allowed
-query.twice
-route.invalid
-route.unknown-endpoint
-scope.connection-bound
-scope.endpoint-not-allowed
-scope.expired
-scope.image-not-own
-scope.label-not-own
-scope.large-entry
-scope.name-not-own
-scope.name-taken
-scope.not-found
-scope.object-not-own
-scope.too-many-connections
-scope.too-many-requests
-stream.upgrade-only
+# The reason codes 1.0 has, each with every HTTP status it's answered with. Every 1.x has each, with
+# the same meaning and the same statuses; a cause never moves to another code. A code added later is in
+# its own release's folder. Never edited in 1.x.
+approval.denied 403
+approval.pending 403
+approval.too-many 429
+auth.rejected 400,401,403
+body.field-not-allowed 403
+body.invalid 400
+body.missing 400
+body.stalled 400
+body.too-large 413
+body.unexpected 400
+body.unreadable 400
+daemon.answer-too-large 502
+daemon.defaults-unread 503
+daemon.defaults-unsafe 503
+daemon.unavailable 503
+daemon.unreachable 502
+daemon.version-not-served 400
+gate.undecided 500,502,503
+header.content-type 400
+header.form-body 415
+header.too-long 400
+header.twice 400
+listener.not-allowed 403
+load.busy 503
+load.entries 413
+load.invalid 400
+load.spool-full 503
+load.stalled 400
+load.too-large 413
+load.unpacked 413
+load.unreadable 400
+policy.builder 403
+policy.capability 403
+policy.egress 403
+policy.exec 403
+policy.host-access 403
+policy.image 400,403
+policy.limit 403
+policy.logging 403
+policy.mount 403
+policy.namespace 403
+policy.network 403
+policy.platform 403
+policy.registry 403
+policy.runtime 403
+policy.security 403
+query.invalid 400
+query.not-allowed 403
+query.twice 400
+route.invalid 400
+route.unknown-endpoint 403
+scope.connection-bound 403
+scope.container-host-access 403
+scope.endpoint-not-allowed 403
+scope.expired 403
+scope.image-not-own 403
+scope.label-not-own 403
+scope.large-entry 429
+scope.name-not-own 403
+scope.name-taken 409
+scope.not-found 404
+scope.object-not-own 403
+scope.too-many-connections 429
+scope.too-many-requests 429
+stream.upgrade-only 400

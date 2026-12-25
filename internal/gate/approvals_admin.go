@@ -3,6 +3,7 @@ package gate
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yorvolabs/yorvogate/internal/config"
+	"github.com/yorvolabs/yorvogate/internal/scope"
 )
 
 // ApprovalVersion is the format of what the admin socket says of an ask
@@ -56,7 +58,8 @@ func viewOf(a ask) approvalView {
 const maxBy = 128
 
 // approvalRoutes are the admin socket's endpoints for asks: listed, shown, approved or denied. Only
-// on a unix socket, whose peer the kernel names: whoever may connect to it may approve.
+// on a unix socket, whose peer the kernel names, and only for the users the configuration in effect
+// lists (admin.approver_uids; root alone without it): the socket serves monitoring too.
 func approvalRoutes(mux *http.ServeMux, a *Approvals, live *Live) {
 	peer := func(r *http.Request) *uint32 {
 		if uid, ok := peerOf(r.Context()); ok {
@@ -72,7 +75,23 @@ func approvalRoutes(mux *http.ServeMux, a *Approvals, live *Live) {
 		_ = json.NewEncoder(w).Encode(v)
 	}
 
-	mux.HandleFunc("GET /approvals", func(w http.ResponseWriter, r *http.Request) {
+	// Every route: a list names scopes, and what's shown is marked as shown
+	route := func(pattern string, handle http.HandlerFunc) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			uid := peer(r)
+
+			switch {
+			case uid == nil:
+				write(w, http.StatusForbidden, map[string]string{"message": "yorvogate: asks are seen and answered on the admin listener's unix socket only"})
+			case !live.Load().Config.Admin.Approves(*uid):
+				write(w, http.StatusForbidden, map[string]string{"message": fmt.Sprintf("yorvogate: user %d may not see or answer asks: admin.approver_uids lists who may (root alone when it isn't set)", *uid)})
+			default:
+				handle(w, r)
+			}
+		})
+	}
+
+	route("GET /approvals", func(w http.ResponseWriter, r *http.Request) {
 		views := []approvalView{}
 		for _, x := range a.list(peer(r)) {
 			views = append(views, viewOf(x))
@@ -81,7 +100,7 @@ func approvalRoutes(mux *http.ServeMux, a *Approvals, live *Live) {
 		write(w, http.StatusOK, map[string]any{"approval_version": ApprovalVersion, "approvals": views})
 	})
 
-	mux.HandleFunc("GET /approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
+	route("GET /approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
 		x, ok := a.show(r.PathValue("id"), peer(r))
 		if !ok {
 			write(w, http.StatusNotFound, map[string]string{"message": "yorvogate: no such ask"})
@@ -92,14 +111,7 @@ func approvalRoutes(mux *http.ServeMux, a *Approvals, live *Live) {
 		write(w, http.StatusOK, viewOf(x))
 	})
 
-	mux.HandleFunc("POST /approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
-		uid := peer(r)
-		if uid == nil {
-			write(w, http.StatusForbidden, map[string]string{"message": "yorvogate: an ask is answered on the admin listener's unix socket only"})
-
-			return
-		}
-
+	route("POST /approvals/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var answer struct {
 			Decision string `json:"decision"`
 			By       string `json:"by"`
@@ -125,7 +137,7 @@ func approvalRoutes(mux *http.ServeMux, a *Approvals, live *Live) {
 			return config.DefaultLifetime
 		}
 
-		x, err := a.decide(r.PathValue("id"), answer.Decision == "approve", uid, by, lifetime)
+		x, err := a.decide(r.PathValue("id"), answer.Decision == "approve", peer(r), by, lifetime)
 
 		switch {
 		case errors.Is(err, errNoAsk):
@@ -174,7 +186,14 @@ func (a *Approvals) LogApprovals(log *slog.Logger, m *Metrics) {
 	})
 }
 
-// Retain forgets the asks of listeners a configuration no longer has, and of those whose policy it
+// RetainScopes ends the asks of scopes whose file went, changed or isn't valid now, or that expired:
+// another scope of the same name uses none of their approvals. Call it after each reload of the scope
+// files; before the first, nothing is asked.
+func (a *Approvals) RetainScopes(registry *scope.Registry) {
+	a.inEffect(nil, registry.Files(clock()))
+}
+
+// Retain ends the asks of listeners a configuration no longer has, and of those whose policy it
 // changed: what was asked under the old policy is asked again.
 func (a *Approvals) Retain(c *config.Config) {
 	policies := map[string]string{}
@@ -182,5 +201,5 @@ func (a *Approvals) Retain(c *config.Config) {
 		policies[l.Name] = l.PolicyDigest()
 	}
 
-	a.retainAll(policies)
+	a.inEffect(policies, nil)
 }

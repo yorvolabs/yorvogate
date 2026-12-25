@@ -89,9 +89,9 @@ func TestOneScopeCantStarveAnother(t *testing.T) {
 	legs := []leg{
 		{
 			name:   "tokens",
-			steady: func(fresh bool) *http.Client { return client(tcp, fresh, "steady", steadyToken) },
+			steady: func(fresh bool) *http.Client { return client(tcp, fresh, "tsteady", steadyToken) },
 			flood:  tcp,
-			header: "X-YorvoGate-Scope: flood\r\nX-YorvoGate-Token: " + floodToken + "\r\n",
+			header: "X-YorvoGate-Scope: tflood\r\nX-YorvoGate-Token: " + floodToken + "\r\n",
 		},
 		{
 			name:   "sockets",
@@ -293,7 +293,7 @@ func (h headers) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // serving says whether the gate answers a scope's request (it has read Docker's defaults).
 func serving(address string) bool {
-	res, err := client(func() (net.Conn, error) { return net.Dial("tcp", address) }, true, "steady", steadyToken).Get("http://docker/v1.56/containers/json")
+	res, err := client(func() (net.Conn, error) { return net.Dial("tcp", address) }, true, "tsteady", steadyToken).Get("http://docker/v1.56/containers/json")
 	if err != nil {
 		return false
 	}
@@ -316,8 +316,8 @@ func freeAddress(t *testing.T) string {
 	return l.Addr().String()
 }
 
-// start runs the gate: a token listener and a scope-sockets listener, each with the scopes steady
-// and flood, at their default limits.
+// start runs the gate: a token listener and a scope-sockets listener, each with a steady and a
+// flooding scope of its own (a name is one scope on every listener), at their default limits.
 func start(t *testing.T, binary, dir, docker, address string) {
 	t.Helper()
 
@@ -339,8 +339,8 @@ func start(t *testing.T, binary, dir, docker, address string) {
 		}
 	}
 
-	scope("tokens", "steady", "tsteady", steadyToken)
-	scope("tokens", "flood", "tflood", floodToken)
+	scope("tokens", "tsteady", "tsteady", steadyToken)
+	scope("tokens", "tflood", "tflood", floodToken)
 	scope("socket-scopes", "steady", "ssteady", "")
 	scope("socket-scopes", "flood", "sflood", "")
 

@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "owner": {"label": "com.docker.compose.project", "value": "jane"},
+  "prefixes": ["jane-"],
+  "certificates": [{"sha256": "a333333333333333333333333333333333333333333333333333333333333333"}]
+}

@@ -242,27 +242,50 @@ var owner = "com.docker.compose.project"
 type object struct {
 	id, name string
 	labels   map[string]string
+	// A container's: the network it's on (its scope's own unless said), and what a trusted client, or an
+	// older YorvoGate, gave it that its scope may not have
+	net  string
+	give func(*container.InspectResponse)
+}
+
+// janes is a container of jane's with something its scope may not have.
+func janes(digit, name string, give func(*container.InspectResponse)) object {
+	return object{id: digit + strings.Repeat("0", 60) + "aaa", name: name, labels: map[string]string{owner: "jane"}, net: "jane_default", give: give}
 }
 
 var (
 	worldContainers = []object{
-		{janePHP, "jane-php-1", map[string]string{owner: "jane"}},
-		{blogPHP, "blog-php-1", map[string]string{owner: "blog"}},
+		{id: janePHP, name: "jane-php-1", labels: map[string]string{owner: "jane"}},
+		{id: blogPHP, name: "blog-php-1", labels: map[string]string{owner: "blog"}},
+		janes("1", "jane-privileged-1", func(c *container.InspectResponse) { c.HostConfig.Privileged = true }),
+		janes("2", "jane-linked-1", func(c *container.InspectResponse) {
+			c.HostConfig.NetworkMode, c.HostConfig.Links = "bridge", []string{"/blog-php-1:/jane-linked-1/db"}
+		}),
+		janes("3", "jane-annotated-1", func(c *container.InspectResponse) { c.HostConfig.Annotations = map[string]string{"a": "b"} }),
+		janes("4", "jane-cgroup-1", func(c *container.InspectResponse) { c.HostConfig.Cgroup = "container:blog-php-1" }),
+		janes("5", "jane-named-1", func(c *container.InspectResponse) { c.Config.Hostname = "blog-php-1" }),
+		// Its network was its scope's when it was created, and is another's now
+		{id: "6" + strings.Repeat("0", 60) + "aaa", name: "jane-moved-1", labels: map[string]string{owner: "jane"}, net: "blog_default"},
+		// A builder of jane's, by its exact name, whose user is a name
+		{id: "7" + strings.Repeat("0", 60) + "aaa", name: "buildkit-jane", net: "bridge", give: func(c *container.InspectResponse) { c.Config.User = "buildkit" }},
 	}
 	worldNetworks = []object{
-		{janeNet, "jane_default", map[string]string{owner: "jane"}},
-		{blogNet, "blog_default", map[string]string{owner: "blog"}},
+		{id: janeNet, name: "jane_default", labels: map[string]string{owner: "jane"}},
+		{id: blogNet, name: "blog_default", labels: map[string]string{owner: "blog"}},
+		// Shared networks, in jane's scope file: one of no one's, one that carries blog's label
+		{id: "8" + strings.Repeat("0", 60) + "aaa", name: "edge"},
+		{id: "9" + strings.Repeat("0", 60) + "aaa", name: "proxy", labels: map[string]string{owner: "blog"}},
 	}
 	worldVolumes = []object{
-		{"jane_data", "jane_data", map[string]string{owner: "jane"}},
-		{"blog_data", "blog_data", map[string]string{owner: "blog"}},
+		{id: "jane_data", name: "jane_data", labels: map[string]string{owner: "jane"}},
+		{id: "blog_data", name: "blog_data", labels: map[string]string{owner: "blog"}},
 	}
 	worldImages = []struct{ id, tag string }{
 		{janeImg, "quire-sites/jane/app:1"},
 		{blogImg, "quire-sites/blog/app:1"},
 		{alpine, "alpine:3.22"},
 	}
-	worldExecs = map[string]string{"exec-jane": janePHP, "exec-blog": blogPHP}
+	worldExecs = map[string]string{"exec-jane": janePHP, "exec-blog": blogPHP, "exec-privileged": janePHP}
 )
 
 func find(list []object, idOrName string) *object {
@@ -301,6 +324,12 @@ type containers struct {
 
 func (c *containers) RawSysInfo() (*sysinfo.SysInfo, error) { return &sysinfo.SysInfo{}, nil }
 
+// What Docker 29 masks and makes read-only in a container left to its defaults
+var (
+	maskedPaths   = []string{"/proc/acpi", "/proc/asound", "/proc/interrupts", "/proc/kcore", "/proc/keys", "/proc/latency_stats", "/proc/sched_debug", "/proc/scsi", "/proc/timer_list", "/proc/timer_stats", "/sys/devices/virtual/powercap", "/sys/firmware"}
+	readonlyPaths = []string{"/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"}
+)
+
 func (c *containers) ContainerInspect(ctx context.Context, name string, options backend.ContainerInspectOptions) (*container.InspectResponse, network.HardwareAddr, error) {
 	c.d.record(ctx, "ContainerInspect", name, options)
 
@@ -310,16 +339,25 @@ func (c *containers) ContainerInspect(ctx context.Context, name string, options 
 	}
 
 	// As a daemon answers it: NetworkSettings always there (moby's handler reads it below API 1.45)
-	net := strings.TrimSuffix(o.name, "-php-1") + "_default"
+	net := o.net
+	if net == "" {
+		net = strings.TrimSuffix(o.name, "-php-1") + "_default"
+	}
 
-	return &container.InspectResponse{
+	answer := &container.InspectResponse{
 		ID: o.id, Name: "/" + o.name,
 		Config: &container.Config{Labels: o.labels, Image: "alpine:3.22"},
 		// Docker's own masked and read-only paths, which it fills in when a create leaves them unset
-		HostConfig:      &container.HostConfig{NetworkMode: container.NetworkMode(net), MaskedPaths: []string{"/proc/kcore", "/sys/firmware"}, ReadonlyPaths: []string{"/proc/sys"}},
+		HostConfig:      &container.HostConfig{NetworkMode: container.NetworkMode(net), MaskedPaths: maskedPaths, ReadonlyPaths: readonlyPaths},
 		State:           &container.State{Status: container.StateRunning, Running: true},
 		NetworkSettings: &container.NetworkSettings{Networks: map[string]*network.EndpointSettings{net: {}}},
-	}, nil, nil
+	}
+
+	if o.give != nil {
+		o.give(answer)
+	}
+
+	return answer, nil, nil
 }
 
 func (c *containers) Containers(ctx context.Context, config *backend.ContainerListOptions) ([]container.Summary, error) {
@@ -481,7 +519,10 @@ func (c *containers) ContainerExecInspect(id string) (*container.ExecInspectResp
 		return nil, notFound{"exec instance: " + id}
 	}
 
-	return &container.ExecInspectResponse{ID: id, ContainerID: cid}, nil
+	// Docker always reports the process, and whether it's privileged
+	privileged := id == "exec-privileged"
+
+	return &container.ExecInspectResponse{ID: id, ContainerID: cid, ProcessConfig: &container.ExecProcessConfig{Entrypoint: "id", Arguments: []string{}, Privileged: &privileged}}, nil
 }
 
 func (c *containers) ContainerExecStart(ctx context.Context, name string, options backend.ExecStartConfig) error {

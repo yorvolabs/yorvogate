@@ -2,9 +2,10 @@
 # without .go, in exactly one job (gate-mutation.sh check). A job is given at most about 35 minutes at
 # CI's rate, about 7 s a mutant, so a new file or a slow mutant doesn't take it past the 90-minute limit.
 # Mutants (2026-12-15) and expected minutes:
-a-c: admin allowed approvals approvals_admin ask authlimit blobs builders                       # 186, 22
-containers-egress: containers daemon docker effects egress                                     # 291, 34
+a-c: admin allowed approvals approvals_admin arriving ask attached authlimit blobs builders                       # 186, 22
+containers-egress: containers creates daemon declared docker effects egress                                     # 291, 34
 endpoints-lists: endpoints fields gate headers imagelist images inflight info largeslot limits lists  # 239, 29
 liststream-load: liststream live load                                                          # 150, 29
-m-r: metrics networks pulls reach reasons refusals removal requestlog revoke                         # 140, 16
-s-w: scoped sockets spool status streamlog taken tls upstream volumes webhook                  # 230, 27
+m-r: metrics networks pulls reach reasons refusals refusedlog removal requestlog revoke                         # 140, 16
+s-w: scoped scopefolders sockets spool status streamlog taken text tls upstream values volumes webhook                  # 230, 27
+filters-replies: filters named replies                                                            # 41, 9 (2026-12-24)

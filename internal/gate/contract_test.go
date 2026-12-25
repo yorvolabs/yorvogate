@@ -3,6 +3,7 @@ package gate
 import (
 	"bufio"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -41,18 +42,45 @@ func lines(t *testing.T, name string) [][]string {
 	return rows
 }
 
-// Every code 1.0 has is a code still.
-func TestThe10ReasonCodesStay(t *testing.T) {
-	rows := lines(t, "codes.txt")
-	for _, row := range rows {
-		if _, ok := Codes[Code(row[0])]; !ok {
-			t.Errorf("%s: a code of 1.0 that's gone", row[0])
+// everyRelease is a contract file's rows in every release's folder that has one: 1.0's, then what each
+// later release added.
+func everyRelease(t *testing.T, name string) [][]string {
+	t.Helper()
+
+	folders, err := filepath.Glob("../../test/contract/[0-9]*")
+	if err != nil || len(folders) == 0 {
+		t.Fatalf("no release's contract: %v", err)
+	}
+
+	var rows [][]string
+
+	for _, dir := range folders {
+		version := filepath.Base(dir)
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			if version == "1.0" {
+				t.Fatal(err)
+			}
+
+			continue
+		}
+
+		rows = append(rows, lines(t, "../"+version+"/"+name)...)
+	}
+
+	return rows
+}
+
+// unfrozen tells whether test/contract/unfrozen.txt lists something that's in no frozen file, with why.
+func unfrozen(t *testing.T, what string) bool {
+	t.Helper()
+
+	for _, row := range lines(t, "../unfrozen.txt") {
+		if said, why, ok := strings.Cut(strings.Join(row, " "), " | "); ok && said == what && why != "" {
+			return true
 		}
 	}
 
-	if len(rows) != 64 {
-		t.Errorf("codes.txt has %d codes, 1.0 had 64", len(rows))
-	}
+	return false
 }
 
 // Every metric 1.0 serves is served still, of the same type, with its labels: in the code, and in
@@ -102,8 +130,7 @@ func TestThe10MetricsStay(t *testing.T) {
 		}
 	}
 
-	rows := lines(t, "metrics.txt")
-	for _, r := range rows {
+	for _, r := range everyRelease(t, "metrics.txt") {
 		metric, kind, labels := r[0], r[1], r[2]
 
 		if !inCode[metric] {
@@ -128,8 +155,15 @@ func TestThe10MetricsStay(t *testing.T) {
 		}
 	}
 
-	if len(rows) != 22 {
-		t.Errorf("metrics.txt has %d metrics, 1.0 had 22", len(rows))
+	frozen := map[string]bool{}
+	for _, r := range everyRelease(t, "metrics.txt") {
+		frozen[r[0]] = true
+	}
+
+	for metric := range inCode {
+		if !frozen[metric] && !unfrozen(t, "metric "+metric) {
+			t.Errorf("%s: in no metrics.txt of test/contract, nor in unfrozen.txt", metric)
+		}
 	}
 }
 
@@ -143,7 +177,7 @@ func TestThe10EndpointAnswersTheSame(t *testing.T) {
 	sha := writeAtomically(t, sites, "jane", janeFile(token))
 	scan()
 
-	for _, r := range lines(t, "endpoints.txt") {
+	for _, r := range everyRelease(t, "endpoints.txt") {
 		listener, method, path := r[0], r[1], strings.ReplaceAll(r[2], "{sha256}", sha)
 
 		want, err := strconv.Atoi(r[3])

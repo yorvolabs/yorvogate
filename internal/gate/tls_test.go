@@ -189,7 +189,7 @@ listeners:
 			t.Fatal(err)
 		}
 
-		server := NewServer(g)
+		server := NewServer(g, nil)
 		go func() { _ = server.Serve(tls.NewListener(raw, m.set.For(l.Name).Config())) }()
 		t.Cleanup(func() { _ = server.Close() })
 
@@ -485,7 +485,7 @@ func TestATrustedListenersPinnedClient(t *testing.T) {
 	log := slog.New(slog.DiscardHandler)
 	g := New(c, c.Listeners[0], NewUpstream(c, log), Registry(c), readDefaults(c), NewSpool(c), log)
 	g.UseTLS(set.For("admin"))
-	server := NewServer(g)
+	server := NewServer(g, nil)
 	go func() { _ = server.Serve(tls.NewListener(raw, set.For("admin").Config())) }()
 	t.Cleanup(func() { _ = server.Close() })
 
@@ -738,7 +738,7 @@ func TestATrustedClientIsIssuedDirectly(t *testing.T) {
 	log := slog.New(slog.DiscardHandler)
 	g := New(c, c.Listeners[1], NewUpstream(c, log), Registry(c), readDefaults(c), NewSpool(c), log)
 	g.UseTLS(set.For("admin"))
-	server := NewServer(g)
+	server := NewServer(g, nil)
 	go func() { _ = server.Serve(tls.NewListener(raw, set.For("admin").Config())) }()
 	t.Cleanup(func() { _ = server.Close() })
 

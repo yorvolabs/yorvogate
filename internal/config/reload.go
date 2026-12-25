@@ -59,9 +59,10 @@ var spoolKeys = map[string]keyClass{
 }
 
 var adminKeys = map[string]keyClass{
-	"address":      restart,
-	"socket_group": restart,
-	"scope_labels": reloadable,
+	"address":       restart,
+	"socket_group":  restart,
+	"scope_labels":  reloadable,
+	"approver_uids": reloadable,
 }
 
 var listenerKeys = map[string]keyClass{
@@ -93,11 +94,6 @@ type Reload struct {
 	Added, Removed, Moved []string
 	// Listeners whose policy changed, in place
 	Changed []string
-}
-
-// Empty says whether no listener is added, removed, moved or changed.
-func (r Reload) Empty() bool {
-	return len(r.Added)+len(r.Removed)+len(r.Moved)+len(r.Changed) == 0
 }
 
 // Compare says what loading next in place of the running configuration changes, or why it can't be

@@ -9,13 +9,16 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/yorvolabs/yorvogate/internal/config"
+	"github.com/yorvolabs/yorvogate/internal/scope"
 )
 
 // fakeObject's kinds a removal's Docker keeps.
@@ -44,6 +47,8 @@ type removalDocker struct {
 	relabel func(kept) map[string]string
 	// An object whose inspection fails, while it's set
 	unread string
+	// Answers a request itself, when it gives true
+	first func(w http.ResponseWriter, r *http.Request) bool
 }
 
 func startRemovalDocker(t *testing.T, objects ...kept) *removalDocker {
@@ -63,6 +68,10 @@ func startRemovalDocker(t *testing.T, objects ...kept) *removalDocker {
 }
 
 func (d *removalDocker) serve(w http.ResponseWriter, r *http.Request) {
+	if d.first != nil && d.first(w, r) {
+		return
+	}
+
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -255,6 +264,9 @@ func removalGate(t *testing.T, d *removalDocker, allowed bool, scopes map[string
 
 	t.Cleanup(func() { removalRetry = retry })
 
+	// No earlier process's creates to wait for
+	settling(t, 0)
+
 	dir, stateDir := t.TempDir(), t.TempDir()
 
 	for name, content := range scopes {
@@ -389,12 +401,21 @@ func TestARemovalRemovesExactlyTheScopes(t *testing.T) {
 	changes := slices.Clone(d.changes)
 	d.mu.Unlock()
 
+	// The containers in any order, each stopped before it's removed; then the network, then the volume
 	want := []string{
 		"POST /containers/c-web/stop", "DELETE /containers/c-web", "POST /containers/c-recreated/stop", "DELETE /containers/c-recreated",
 		"DELETE /networks/n-net", "DELETE /volumes/ag17-data",
 	}
-	if !slices.Equal(changes, want) {
+	sorted := func(l []string) []string { return slices.Sorted(slices.Values(l)) }
+
+	if len(changes) != len(want) || !slices.Equal(changes[4:], want[4:]) || !slices.Equal(sorted(changes[:4]), sorted(want[:4])) {
 		t.Errorf("asked of Docker:\n%v\nwant\n%v", changes, want)
+	}
+
+	for _, id := range []string{"c-web", "c-recreated"} {
+		if slices.Index(changes, "POST /containers/"+id+"/stop") > slices.Index(changes, "DELETE /containers/"+id) {
+			t.Errorf("%s was removed before it was stopped: %v", id, changes)
+		}
 	}
 
 	line := lines.waitFor(t, func(l map[string]any) bool { return l["msg"] == "scope removed" })
@@ -618,6 +639,78 @@ func TestTheStatusFollowsARemoval(t *testing.T) {
 	}
 }
 
+// What's left isn't known until a pass has ended: the status and the log don't say 0 of it, while the
+// first pass goes on or after it failed. A pass that fails later leaves what was counted before.
+func TestWhatIsLeftIsSaidOnceCounted(t *testing.T) {
+	world := append(ag17World(), kept{Kind: "container", ID: "c-ag18", Name: "ag18-web", Labels: map[string]string{otherLabel: "ag18"}, Networks: []string{"ag17-net"}})
+	d := startRemovalDocker(t, world...)
+
+	stopping, goOn := make(chan struct{}), make(chan struct{})
+
+	var once sync.Once
+
+	// While it's set, a pass fails at the networks, after the containers
+	var fails atomic.Bool
+
+	d.first = func(w http.ResponseWriter, r *http.Request) bool {
+		if strings.HasSuffix(r.URL.Path, "/stop") {
+			once.Do(func() { close(stopping); <-goOn })
+		}
+
+		if fails.Load() && strings.HasSuffix(r.URL.Path, "/networks") {
+			w.WriteHeader(http.StatusInternalServerError)
+
+			return true
+		}
+
+		return false
+	}
+
+	g, _, lines := removalGate(t, d, true, ag17Scopes(time.Now().Add(-time.Minute)))
+	path := "/_yorvogate/v1/scopes/ag17?listener=agents"
+	// What the status says once it has asked Docker, which fails while the networks do
+	said := func() *expiryStatus {
+		waitPhase(t, g, "ag17", "retrying")
+
+		return g.answerOf(scope.Status{Scope: "ag17", Listener: "agents", State: "loaded", Expires: time.Now().Add(-time.Minute)}, nil).Expiry
+	}
+
+	// The first pass goes on
+	<-stopping
+
+	if code, a := status(t, servers[g], path); code != 200 || a.Expiry == nil || a.Expiry.Phase != "removing" || a.Expiry.Left != nil {
+		t.Errorf("a first pass that goes on: %d %+v %+v", code, a, a.Expiry)
+	}
+
+	// It failed
+	fails.Store(true)
+	close(goOn)
+
+	if e := said(); e == nil || e.Left != nil {
+		t.Errorf("a first pass that failed: %+v", e)
+	}
+
+	lines.waitFor(t, func(l map[string]any) bool {
+		_, counted := l["left"]
+
+		return l["msg"] == "scope removal" && l["error"] != nil && !counted
+	})
+
+	// One ended, and the network another scope uses is left
+	fails.Store(false)
+	lines.waitFor(t, func(l map[string]any) bool { return l["msg"] == "scope removal" && l["left"] == 1.0 })
+
+	// A later one failed
+	fails.Store(true)
+	lines.waitFor(t, func(l map[string]any) bool {
+		return l["msg"] == "scope removal" && l["error"] != nil && l["left"] == 1.0
+	})
+
+	if e := said(); e == nil || e.Left == nil || *e.Left != 1 {
+		t.Errorf("a later pass that failed: %+v", e)
+	}
+}
+
 // A scope that doesn't ask for removal waits for its expiry through the status too.
 func TestTheStatusWaitsForAnExpiry(t *testing.T) {
 	d := startRemovalDocker(t)
@@ -628,26 +721,49 @@ func TestTheStatusWaitsForAnExpiry(t *testing.T) {
 	}
 }
 
-// A restart halfway through a removal: the scope stays expired though its file now says later (the
-// state file keeps the removal's start), and the removal runs again and finishes.
-func TestARestartFinishesARemoval(t *testing.T) {
-	world := append(ag17World(), kept{Kind: "container", ID: "c-ag18", Name: "ag18-web", Labels: map[string]string{otherLabel: "ag18"}, Networks: []string{"ag17-net"}})
-	d := startRemovalDocker(t, world...)
-	g, dir, _ := removalGate(t, d, true, ag17Scopes(time.Now().Add(-time.Minute)))
-	waitPhase(t, g, "ag17", "retrying")
+// restarted is the gate started again on the same configuration and state file.
+func restarted(t *testing.T, g *Gate) (*Gate, *logChecker) {
+	t.Helper()
 
-	// Stopped with the network left, its file given a later expiry
 	g.removals.cancel()
 	g.removals.Wait()
-	writeScope(t, dir, "ag17", ag17Scopes(time.Now().Add(time.Hour))["ag17"])
-	d.gone("ag18-web")
 
-	log, _ := checkedLog(t)
+	log, lines := checkedLog(t)
 	again := New(g.config, g.listener, NewUpstream(g.config, log), Registry(g.config), readDefaults(g.config), NewSpool(g.config), log)
 	ctx, cancel := context.WithCancel(context.Background())
 	again.UseRemovals(NewRemovals(ctx))
 	t.Cleanup(func() { cancel(); again.removals.Wait() })
 
+	return again, lines
+}
+
+// heldByAnother is ag17's world with another scope's container on its network, so its removal can't end.
+func heldByAnother() []kept {
+	return append(ag17World(), kept{Kind: "container", ID: "c-ag18", Name: "ag18-web", Labels: map[string]string{otherLabel: "ag18"}, Networks: []string{"ag17-net"}})
+}
+
+// A removal that was under way when YorvoGate stopped goes on at the next start, from a state file as
+// 0.5.3 wrote it.
+func TestARestartFinishesARemoval(t *testing.T) {
+	d := startRemovalDocker(t, heldByAnother()...)
+	g, _, _ := removalGate(t, d, true, ag17Scopes(time.Now().Add(-time.Minute)))
+	waitPhase(t, g, "ag17", "retrying")
+
+	g.removals.cancel()
+	g.removals.Wait()
+	d.gone("ag18-web")
+
+	state := `{
+  "version": 2,
+  "scopes": {"ag17": {"owner": {"key": "` + agentLabel + `", "value": "ag17"}, "prefixes": ["ag17-"]}},
+  "removing": {"ag17": "2026-12-01T00:00:00Z"}
+}
+`
+	if err := os.WriteFile(g.config.StateFile, []byte(state), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	again, _ := restarted(t, g)
 	scan(t, again)
 
 	if s, err := again.scopes.Get("ag17"); err != nil || !s.Expired(time.Now()) {
@@ -659,6 +775,114 @@ func TestARestartFinishesARemoval(t *testing.T) {
 	if got := d.left("network"); len(got) != 0 {
 		t.Errorf("networks left: %v", got)
 	}
+}
+
+// A removal's record never removes anything of a file whose own expiry hasn't passed: the scope stays
+// refused, nothing more goes, and the log says what to do. Its file gone for one read, the name is free.
+func TestARemovalsRecordRemovesNothingOfAnotherFile(t *testing.T) {
+	later := ag17Scopes(time.Now().Add(time.Hour))["ag17"]
+	never := ag17Scopes(time.Time{})["ag17"]
+
+	for what, c := range map[string]struct {
+		file    string
+		restart bool // the file is written while YorvoGate is down; else between two of its reads
+		ended   bool // the removal had ended; else it was under way
+	}{
+		"later while down":            {later, true, false},
+		"later between reads":         {later, false, false},
+		"unasked while down":          {never, true, false},
+		"unasked between reads":       {never, false, false},
+		"ended later while down":      {later, true, true},
+		"ended later between reads":   {later, false, true},
+		"ended unasked between reads": {never, false, true},
+	} {
+		t.Run(what, func(t *testing.T) {
+			d := startRemovalDocker(t, heldByAnother()...)
+			g, dir, lines := removalGate(t, d, true, ag17Scopes(time.Now().Add(-time.Minute)))
+			waitPhase(t, g, "ag17", "retrying")
+
+			if c.ended {
+				d.gone("ag18-web")
+				waitPhase(t, g, "ag17", "removed")
+			}
+
+			if c.restart {
+				g, lines = restarted(t, g)
+			}
+
+			// The file removed and made again, and with it new objects of the scope's
+			if err := os.Remove(filepath.Join(dir, "ag17.json")); err != nil {
+				t.Fatal(err)
+			}
+
+			writeScope(t, dir, "ag17", c.file)
+			scan(t, g)
+			waitPhase(t, g, "ag17", "stopped")
+
+			d.mu.Lock()
+			d.objects = append(d.objects, kept{Kind: "volume", ID: "ag17-new", Name: "ag17-new", Labels: map[string]string{agentLabel: "ag17"}})
+			d.mu.Unlock()
+			d.gone("ag18-web")
+
+			before := [][]string{d.left("container"), d.left("network"), d.left("volume")}
+
+			for range 3 {
+				scan(t, g)
+				time.Sleep(removalRetry)
+			}
+
+			if after := [][]string{d.left("container"), d.left("network"), d.left("volume")}; !reflect.DeepEqual(after, before) || !slices.Contains(after[2], "ag17-new") {
+				t.Errorf("left %v, before %v", after, before)
+			}
+
+			if s, err := g.scopes.Get("ag17"); err != nil || !s.Expired(time.Now()) {
+				t.Errorf("it isn't expired any more: %v", err)
+			}
+
+			lines.waitFor(t, func(line map[string]any) bool {
+				return line["msg"] == "scope removal stopped" && line["scope"] == "ag17" && strings.Contains(line["reason"].(string), "remove the file")
+			})
+
+			// Its file gone for one read, a new scope has the name
+			if err := os.Remove(filepath.Join(dir, "ag17.json")); err != nil {
+				t.Fatal(err)
+			}
+
+			scan(t, g)
+			writeScope(t, dir, "ag17", c.file)
+			scan(t, g)
+
+			if s, err := g.scopes.Get("ag17"); err != nil || s.Expired(time.Now()) {
+				t.Errorf("a new scope of the name: %v, expired", err)
+			}
+
+			if !slices.Contains(d.left("volume"), "ag17-new") {
+				t.Error("its volume was removed")
+			}
+		})
+	}
+}
+
+// A removal that had started, resumed at a start, is stopped by a new file while it still waits for the
+// scope's requests in flight: that's logged too.
+func TestAResumedRemovalStoppedWhileItWaitsIsLogged(t *testing.T) {
+	d := startRemovalDocker(t, heldByAnother()...)
+	g, dir, _ := removalGate(t, d, true, ag17Scopes(time.Now()))
+	waitPhase(t, g, "ag17", "retrying")
+
+	g, lines := restarted(t, g)
+	release, _ := g.requests.take("ag17", 10)
+
+	defer release()
+
+	scan(t, g)
+	waitPhase(t, g, "ag17", "expired")
+
+	writeScope(t, dir, "ag17", ag17Scopes(time.Now().Add(time.Hour))["ag17"])
+	scan(t, g)
+	waitPhase(t, g, "ag17", "stopped")
+
+	lines.waitFor(t, func(line map[string]any) bool { return line["msg"] == "scope removal stopped" })
 }
 
 // Whatever Docker lists, only what's the scope's is removed: the owner label is checked again.

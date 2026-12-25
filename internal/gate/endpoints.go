@@ -9,7 +9,7 @@ import (
 // What a scope may ask of each endpoint: the rule that decides on it, each query parameter Docker
 // gets, and whether it takes a JSON body. An endpoint that isn't here is refused, and so is any
 // query parameter its entry doesn't list: a parameter a newer Docker adds stays closed until it's
-// added here. The parameters are those Docker's handlers read (moby's daemon/server/router, Docker
+// added here. Each says what it does (does), or it's refused too. The parameters are those Docker's handlers read (moby's daemon/server/router, Docker
 // 29.9.2), which are more than its API description lists; a test checks that every one the API
 // description lists is decided on.
 type descriptor struct {
@@ -22,6 +22,8 @@ type descriptor struct {
 	body bool
 	// A parameter that may be given more than once (Docker reads each)
 	many string
+	// What it does with the scope's objects, and with Docker's answer
+	does declared
 }
 
 // param is how a query parameter is decided on.
@@ -62,82 +64,154 @@ func with(q map[string]param, checkedNames ...string) map[string]param {
 // The parameters of a stream of a container's output or input (attach)
 var attaching = []string{"detachKeys", "logs", "stream", "stdin", "stdout", "stderr"}
 
+// The objects endpoints need, and why an answer goes as it is, where many say the same
+var (
+	ofContainer = needs(need{containerKind, at(inPath, "id")})
+	ofExec      = needs(need{execKind, at(inPath, "id")})
+	ofNetwork   = needs(need{networkKind, at(inPath, "id")})
+	ofVolume    = needs(need{volumeKind, at(inPath, "name")})
+	ofImage     = needs(need{imageKind, at(inPath, "name")})
+
+	createNeeds = needs(need{imageKind, at(inBody, "Image")},
+		need{networkKind, at(inBody, "HostConfig.NetworkMode")}, need{networkKind, at(inBody, "NetworkingConfig.EndpointsConfig")},
+		need{containerKind, at(inBody, "HostConfig.NetworkMode")}, need{containerKind, at(inBody, "HostConfig.PidMode")},
+		need{containerKind, at(inBody, "HostConfig.IpcMode")}, need{containerKind, at(inBody, "HostConfig.VolumesFrom")},
+		need{volumeKind, at(inBody, "HostConfig.Binds")}, need{volumeKind, at(inBody, "HostConfig.Mounts")})
+)
+
+const itsOwn = "the scope's own object's"
+
 var forScopes = map[string]descriptor{
-	"system.ping":    {rule: rule(allowed)},
-	"system.version": {rule: rule((*scoped).versionOfItsOwn)},
-	"system.info":    {rule: rule((*scoped).infoOfItsOwn)},
+	"system.ping": {does: outside.of(asIs("OK"), none),
+		rule: rule(allowed)},
+	"system.version": {does: outside.of(checks, none),
+		rule: rule((*scoped).versionOfItsOwn)},
+	"system.info": {does: outside.of(checks, none),
+		rule: rule((*scoped).infoOfItsOwn)},
 
-	"container.list":   {rule: rule((*scoped).listOwn), query: with(freely("all", "limit", "size"), "filters")},
-	"container.prune":  {rule: rule((*scoped).pruneOwn), query: with(freely(), "filters")},
-	"container.create": {rule: (*scoped).createContainer, body: true, query: with(freely("platform"), "name")},
-	"container.update": {rule: (*scoped).updateOwnContainer, body: true},
-	"container.rename": {rule: rule((*scoped).rename), query: with(freely(), "name")},
+	"container.list": {does: outside.of(checks, none),
+		rule: rule((*scoped).listOwn), query: with(freely("all", "limit", "size"), "filters")},
+	"container.prune": {does: outside.of(asIs("the IDs of what it removed, the scope's own alone"), none),
+		rule: rule((*scoped).pruneOwn), query: with(freely(), "filters")},
+	"container.create": {does: outside.of(asIs("the new container's ID, and Docker's warnings"), createNeeds),
+		rule: (*scoped).createContainer, body: true, query: with(freely("platform"), "name")},
+	"container.update": {does: outside.of(asIs("Docker's warnings"), ofContainer),
+		rule: (*scoped).updateOwnContainer, body: true},
+	"container.rename": {does: outside.of(asIs("it has no body"), ofContainer),
+		rule: rule((*scoped).rename), query: with(freely(), "name")},
 
-	"container.inspect": {rule: rule((*scoped).onOwnContainer), query: freely("size")},
-	"container.top":     {rule: rule((*scoped).onOwnContainer), query: freely("ps_args")},
-	"container.logs": {rule: rule((*scoped).onOwnContainer), query: freely(
-		"follow", "stdout", "stderr", "since", "until", "timestamps", "tail", "details", "format")},
-	"container.changes": {rule: rule((*scoped).onOwnContainer)},
-	"container.export":  {rule: rule((*scoped).onOwnContainer)},
-	"container.stats":   {rule: rule((*scoped).onOwnContainer), query: freely("stream", "one-shot")},
-	"container.resize":  {rule: rule((*scoped).onOwnContainer), query: freely("h", "w")},
-	"container.start": {rule: rule((*scoped).onOwnContainer), query: freely("detachKeys"), refused: map[string]string{
-		"checkpoint":     "restoring a checkpoint isn't allowed",
-		"checkpoint-dir": "restoring a checkpoint isn't allowed",
-	}},
-	"container.stop":             {rule: rule((*scoped).onOwnContainer), query: freely("signal", "t")},
-	"container.restart":          {rule: rule((*scoped).onOwnContainer), query: freely("signal", "t")},
-	"container.kill":             {rule: rule((*scoped).onOwnContainer), query: freely("signal")},
-	"container.pause":            {rule: rule((*scoped).onOwnContainer)},
-	"container.unpause":          {rule: rule((*scoped).onOwnContainer)},
-	"container.attach":           {rule: rule((*scoped).onOwnContainer), query: freely(attaching...)},
-	"container.attach-websocket": {rule: rule((*scoped).onOwnContainer), query: freely(attaching...)},
-	"container.wait":             {rule: rule((*scoped).onOwnContainer), query: freely("condition")},
-	"container.delete": {rule: rule((*scoped).onOwnContainer), query: freely("v", "force"), refused: map[string]string{
-		"link": "it removes a legacy link by name, which isn't a container YorvoGate checked",
-	}},
-	"container.archive-info": {rule: rule((*scoped).onOwnContainer), query: freely("path")},
-	"container.archive-get":  {rule: rule((*scoped).onOwnContainer), query: freely("path")},
-	"container.archive-put":  {rule: rule((*scoped).onOwnContainer), query: freely("path", "noOverwriteDirNonDir", "copyUIDGID")},
+	"container.inspect": {does: outside.of(asIs(itsOwn), ofContainer),
+		rule: rule((*scoped).onOwnContainer), query: freely("size")},
+	"container.top": {does: reaching.of(asIs(itsOwn), ofContainer),
+		rule: rule((*scoped).onOwnContainer), query: freely("ps_args")},
+	"container.logs": {does: outside.of(streamed(itsOwn), ofContainer),
+		rule: rule((*scoped).onOwnContainer), query: freely(
+			"follow", "stdout", "stderr", "since", "until", "timestamps", "tail", "details", "format")},
+	"container.changes": {does: outside.of(asIs(itsOwn), ofContainer),
+		rule: rule((*scoped).onOwnContainer)},
+	"container.export": {does: reaching.of(streamed(itsOwn), ofContainer),
+		rule: rule((*scoped).onOwnContainer)},
+	"container.stats": {does: outside.of(streamed(itsOwn), ofContainer),
+		rule: rule((*scoped).onOwnContainer), query: freely("stream", "one-shot")},
+	"container.resize": {does: outside.of(asIs("it has no body"), ofContainer),
+		rule: rule((*scoped).onOwnContainer), query: freely("h", "w")},
+	"container.start": {does: starting.of(asIs("it has no body"), ofContainer),
+		rule: rule((*scoped).onOwnContainer), query: freely("detachKeys"), refused: map[string]string{
+			"checkpoint":     "restoring a checkpoint isn't allowed",
+			"checkpoint-dir": "restoring a checkpoint isn't allowed",
+		}},
+	"container.stop": {does: outside.of(asIs("it has no body"), ofContainer),
+		rule: rule((*scoped).onOwnContainer), query: freely("signal", "t")},
+	"container.restart": {does: starting.of(asIs("it has no body"), ofContainer),
+		rule: rule((*scoped).onOwnContainer), query: freely("signal", "t")},
+	"container.kill": {does: outside.of(asIs("it has no body"), ofContainer),
+		rule: rule((*scoped).onOwnContainer), query: freely("signal")},
+	"container.pause": {does: outside.of(asIs("it has no body"), ofContainer),
+		rule: rule((*scoped).onOwnContainer)},
+	"container.unpause": {does: starting.of(asIs("it has no body"), ofContainer),
+		rule: rule((*scoped).onOwnContainer)},
+	"container.attach": {does: running.of(streamed(itsOwn), ofContainer),
+		rule: rule((*scoped).onOwnContainer), query: freely(attaching...)},
+	"container.attach-websocket": {does: running.of(streamed(itsOwn), ofContainer),
+		rule: rule((*scoped).onOwnContainer), query: freely(attaching...)},
+	"container.wait": {does: outside.of(asIs("its exit code"), ofContainer),
+		rule: rule((*scoped).onOwnContainer), query: freely("condition")},
+	"container.delete": {does: outside.of(asIs("it has no body"), ofContainer),
+		rule: rule((*scoped).onOwnContainer), query: freely("v", "force"), refused: map[string]string{
+			"link": "it removes a legacy link by name, which isn't a container YorvoGate checked",
+		}},
+	"container.archive-info": {does: reaching.of(asIs(itsOwn), ofContainer),
+		rule: rule((*scoped).onOwnContainer), query: freely("path")},
+	"container.archive-get": {does: reaching.of(streamed(itsOwn), ofContainer),
+		rule: rule((*scoped).onOwnContainer), query: freely("path")},
+	"container.archive-put": {does: reaching.of(asIs("it has no body"), ofContainer),
+		rule: rule((*scoped).onOwnContainer), query: freely("path", "noOverwriteDirNonDir", "copyUIDGID")},
 
-	"exec.create":  {rule: (*scoped).createExecIn, body: true},
-	"exec.start":   {rule: (*scoped).startOwnExec, body: true},
-	"exec.resize":  {rule: rule((*scoped).exec), query: freely("h", "w")},
-	"exec.inspect": {rule: rule((*scoped).exec)},
+	"exec.create": {does: running.of(asIs("the new exec's ID"), ofContainer),
+		rule: (*scoped).createExecIn, body: true},
+	"exec.start": {does: running.of(streamed(itsOwn), ofExec),
+		rule: (*scoped).startOwnExec, body: true},
+	"exec.resize": {does: reaching.of(asIs("it has no body"), ofExec),
+		rule: rule((*scoped).exec), query: freely("h", "w")},
+	"exec.inspect": {does: outside.of(asIs(itsOwn), ofExec),
+		rule: rule((*scoped).exec)},
 
-	"image.list": {rule: rule((*scoped).listImages), query: freely("all", "filters", "shared-size", "digests", "manifests", "identity"), refused: map[string]string{
-		"filter": "it's the filter of API versions before 1.25",
-	}},
-	"image.create": {rule: rule((*scoped).pull), query: with(freely("platform"), "fromImage", "tag"), refused: map[string]string{
-		"fromSrc": "importing (fromSrc) isn't allowed, only pulls", "repo": "importing (repo) isn't allowed, only pulls",
-		"message": "importing (message) isn't allowed, only pulls", "changes": "importing (changes) isn't allowed, only pulls",
-	}},
-	"image.search":    {rule: rule((*scoped).search), query: with(freely("limit", "filters"), "term")},
-	"image.save-many": {rule: rule((*scoped).saveMany), query: with(freely("platform"), "names"), many: "names"},
-	"image.load":      {rule: rule((*scoped).load), query: freely("quiet", "platform")},
-	"image.inspect":   {rule: rule((*scoped).inspectImage), query: freely("manifests", "platform")},
-	"image.history":   {rule: rule((*scoped).imageHistory), query: freely("platform")},
-	"image.tag":       {rule: rule((*scoped).tag), query: with(freely(), "repo", "tag")},
-	"image.save":      {rule: rule((*scoped).saveImage), query: freely("platform")},
-	"image.delete": {rule: rule((*scoped).deleteImage), query: freely("force", "noprune"), refused: map[string]string{
-		"platforms": "deleting a platform's content deletes it from every image that has it, other scopes' too",
-	}},
+	"image.list": {does: outside.of(checks, none),
+		rule: rule((*scoped).listImages), query: with(freely("all", "shared-size", "digests", "manifests", "identity"), "filters"), refused: map[string]string{
+			"filter": "it's the filter of API versions before 1.25",
+		}},
+	"image.create": {does: outside.of(streamed("a pull's progress, of the image it asked for"), needs(need{imageKind, at(inQuery, "fromImage")})),
+		rule: rule((*scoped).pull), query: with(freely("platform"), "fromImage", "tag"), refused: map[string]string{
+			"fromSrc": "importing (fromSrc) isn't allowed, only pulls", "repo": "importing (repo) isn't allowed, only pulls",
+			"message": "importing (message) isn't allowed, only pulls", "changes": "importing (changes) isn't allowed, only pulls",
+		}},
+	"image.search": {does: outside.of(asIs("what a registry of the listener's answers"), none),
+		rule: rule((*scoped).search), query: with(freely("limit", "filters"), "term")},
+	"image.save-many": {does: outside.of(streamed("images it may read"), needs(need{imageKind, at(inQuery, "names")})),
+		rule: rule((*scoped).saveMany), query: with(freely("platform"), "names"), many: "names"},
+	"image.load": {does: outside.of(streamed("the names it loaded, which are in the archive YorvoGate checked"), none),
+		rule: rule((*scoped).load), query: freely("quiet", "platform")},
+	"image.inspect": {does: outside.of(checks, ofImage),
+		rule: rule((*scoped).inspectImage), query: freely("manifests", "platform")},
+	"image.history": {does: outside.of(checks, ofImage),
+		rule: rule((*scoped).imageHistory), query: freely("platform")},
+	"image.tag": {does: outside.of(asIs("it has no body"), needs(need{imageKind, at(inPath, "name")}, need{imageKind, at(inQuery, "repo")})),
+		rule: rule((*scoped).tag), query: with(freely(), "repo", "tag")},
+	"image.save": {does: outside.of(streamed("an image it may read"), ofImage),
+		rule: rule((*scoped).saveImage), query: freely("platform")},
+	"image.delete": {does: outside.of(asIs("the name it removed, and the IDs of layers no name is left on"), ofImage),
+		rule: rule((*scoped).deleteImage), query: freely("force", "noprune"), refused: map[string]string{
+			"platforms": "deleting a platform's content deletes it from every image that has it, other scopes' too",
+		}},
 
-	"network.list":       {rule: rule((*scoped).listOwn), query: with(freely(), "filters")},
-	"network.create":     {rule: (*scoped).createNetwork, body: true},
-	"network.prune":      {rule: rule((*scoped).pruneOwn), query: with(freely(), "filters")},
-	"network.inspect":    {rule: rule((*scoped).inspectNetwork), query: freely("verbose", "scope")},
-	"network.delete":     {rule: rule((*scoped).ownNetwork)},
-	"network.connect":    {rule: (*scoped).connect, body: true},
-	"network.disconnect": {rule: (*scoped).disconnect, body: true},
+	"network.list": {does: outside.of(checks, none),
+		rule: rule((*scoped).listOwn), query: with(freely(), "filters")},
+	"network.create": {does: outside.of(asIs("the new network's ID, and Docker's warnings"), none),
+		rule: (*scoped).createNetwork, body: true},
+	"network.prune": {does: outside.of(asIs("the names of what it removed, the scope's own alone"), none),
+		rule: rule((*scoped).pruneOwn), query: with(freely(), "filters")},
+	"network.inspect": {does: outside.of(checks, ofNetwork),
+		rule: rule((*scoped).inspectNetwork), query: freely("verbose", "scope")},
+	"network.delete": {does: outside.of(asIs("it has no body"), ofNetwork),
+		rule: rule((*scoped).ownNetwork)},
+	"network.connect": {does: outside.of(asIs("it has no body"), needs(need{networkKind, at(inPath, "id")}, need{containerKind, at(inBody, "Container")})),
+		rule: (*scoped).connect, body: true},
+	"network.disconnect": {does: outside.of(asIs("it has no body"), needs(need{networkKind, at(inPath, "id")}, need{containerKind, at(inBody, "Container")})),
+		rule: (*scoped).disconnect, body: true},
 
-	"volume.list":    {rule: rule((*scoped).listOwnVolumes), query: with(freely(), "filters")},
-	"volume.create":  {rule: (*scoped).createVolume, body: true},
-	"volume.prune":   {rule: rule((*scoped).pruneOwn), query: with(freely(), "filters")},
-	"volume.inspect": {rule: rule((*scoped).volume)},
-	"volume.delete":  {rule: rule((*scoped).volume), query: freely("force")},
+	"volume.list": {does: outside.of(checks, none),
+		rule: rule((*scoped).listOwnVolumes), query: with(freely(), "filters")},
+	"volume.create": {does: outside.of(asIs("the volume, which is the scope's: createVolume refuses another's name"), none),
+		rule: (*scoped).createVolume, body: true},
+	"volume.prune": {does: outside.of(asIs("the names of what it removed, the scope's own alone"), none),
+		rule: rule((*scoped).pruneOwn), query: with(freely(), "filters")},
+	"volume.inspect": {does: outside.of(asIs(itsOwn), ofVolume),
+		rule: rule((*scoped).volume)},
+	"volume.delete": {does: outside.of(asIs("it has no body"), ofVolume),
+		rule: rule((*scoped).volume), query: freely("force")},
 
-	"distribution.inspect": {rule: rule((*scoped).distribution)},
+	"distribution.inspect": {does: outside.of(asIs("the image's digest and platforms, from a registry of the listener's"), ofImage),
+		rule: rule((*scoped).distribution)},
 }
 
 // parameters refuses a query parameter the endpoint's descriptor doesn't forward, and one given more

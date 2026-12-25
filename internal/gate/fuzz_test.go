@@ -3,6 +3,7 @@ package gate
 import (
 	"bytes"
 	"encoding/json"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -10,13 +11,28 @@ import (
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
+	"github.com/yorvolabs/yorvogate/internal/config"
 )
+
+// newest is the path of the newest API version the gate serves, which clients ask for.
+var newest = "/v" + config.Highest.String()
+
+// mustAllow fails unless the gate allows a request as jane: a target whose every input is refused at
+// the door proves nothing.
+func mustAllow(f *testing.F, server *httptest.Server, method, path, body string) {
+	f.Helper()
+
+	if status, answer := send(f, server, method, path, body, asJane); status != 200 {
+		f.Fatalf("%s %s: %d %s, so no input would be allowed", method, path, status, answer)
+	}
+}
 
 // FuzzCreateContainer: whatever body comes, what YorvoGate forwards, read as Docker reads it, asks
 // nothing of the host. The check below is written apart from the rules (not with their code), so a
 // rule that lets something through fails it.
 func FuzzCreateContainer(f *testing.F) {
 	d := startDocker(f)
+	d.api = config.Highest.String()
 	server := gate(f, d, "sites")
 
 	f.Add(encode(compose()))
@@ -29,8 +45,10 @@ func FuzzCreateContainer(f *testing.F) {
 	f.Add(encode(set(compose(), "HostConfig.CapAdd", []any{"cap_sys_admin"})))
 	f.Add(`{"Image":"x","Labels":{"com.docker.compose.project":"jane"},"HostConfig":{"Mounts":[{"Type":"bind","Source":"/","Target":"/h"}]}}`)
 
+	mustAllow(f, server, "POST", newest+"/containers/create?name=jane-fuzz-1", encode(compose()))
+
 	f.Fuzz(func(t *testing.T, body string) {
-		status, _ := send(t, server, "POST", "/v1.56/containers/create?name=jane-fuzz-1", body, asJane)
+		status, _ := send(t, server, "POST", newest+"/containers/create?name=jane-fuzz-1", body, asJane)
 		if status != 200 {
 			return
 		}
@@ -117,14 +135,17 @@ func hostReach(r *container.CreateRequest) string {
 // FuzzListFilters: whatever filters come, a list Docker gets is limited to the scope's own.
 func FuzzListFilters(f *testing.F) {
 	d := startDocker(f)
+	d.api = config.Highest.String()
 	server := gate(f, d, "sites")
 
 	for _, seed := range []string{"", `{"label":["a=b"]}`, `{"label":{"a=b":true}}`, `{"LABEL":["com.docker.compose.project=blog"]}`, `{"label":null}`, `[]`, `{"label":"x"}`} {
 		f.Add(seed)
 	}
 
+	mustAllow(f, server, "GET", newest+"/containers/json", "")
+
 	f.Fuzz(func(t *testing.T, filters string) {
-		status, _ := send(t, server, "GET", "/v1.56/containers/json?filters="+url.QueryEscape(filters), "", asJane)
+		status, _ := send(t, server, "GET", newest+"/containers/json?filters="+url.QueryEscape(filters), "", asJane)
 		if status != 200 {
 			return
 		}

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/yorvolabs/yorvogate/internal/gate"
 )
 
 // At a scope's expiry, with no scan due for an hour, its socket closes and its stream ends at once,
@@ -88,6 +90,9 @@ func TestAScopesSocketClosesAtItsExpiry(t *testing.T) {
 // On a listener that allows it, an expired scope that asks for it has its objects removed by the
 // running gate, at its start and at an expiry while it serves; a reload turning expiry_removal off refuses such a file, and its socket closes.
 func TestServeRemovesAtExpiryWhereAllowed(t *testing.T) {
+	defer func(d time.Duration) { gate.CreatesSettle = d }(gate.CreatesSettle)
+	gate.CreatesSettle = 0
+
 	noScans(t)
 	dir := t.TempDir()
 	docker := fakeDocker(t, dir)

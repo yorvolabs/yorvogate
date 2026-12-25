@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -41,16 +42,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	command := args[0]
-	flags, path, docker, asJSON, by := flagSet(command, stderr)
+	asked, err := parseCommand(args, stderr)
+	if err != nil {
+		if !errors.Is(err, errSaid) {
+			fmt.Fprintln(stderr, "yorvogate:", err)
+		}
 
-	if err := flags.Parse(args[1:]); err != nil {
 		return 2
 	}
 
-	switch command {
+	switch asked.command {
 	case "version":
-		if *asJSON {
+		if asked.json {
 			return printVersion(stdout, stderr)
 		}
 
@@ -58,38 +61,28 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 		return 0
 	case "check":
-		if err := check(*path, *docker, stdout); err != nil {
-			fmt.Fprintln(stderr, "yorvogate:", err)
-
-			return 1
-		}
-
-		return 0
+		err = check(asked.config, asked.docker, stdout)
+	case "approvals":
+		err = approvals(asked.config, asked.args, asked.by, asked.json, stdout)
 	case "serve":
-		log := slog.New(slog.NewJSONHandler(stderr, nil))
+		log := slog.New(gate.SafeLog(slog.NewJSONHandler(stderr, nil)))
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
 
-		if err := serve(ctx, *path, log); err != nil {
+		if err := serve(ctx, asked.config, log); err != nil {
 			log.Error("stopped", "error", err)
 
 			return 1
 		}
-
-		return 0
-	case "approvals":
-		if err := approvals(*path, flags.Args(), *by, *asJSON, stdout); err != nil {
-			fmt.Fprintln(stderr, "yorvogate:", err)
-
-			return 1
-		}
-
-		return 0
 	}
 
-	fmt.Fprintf(stderr, "yorvogate: unknown command %q (serve, check, version, approvals)\n", command)
+	if err != nil {
+		fmt.Fprintln(stderr, "yorvogate:", err)
 
-	return 2
+		return 1
+	}
+
+	return 0
 }
 
 // flagSet is every command's flags: one set, each flag taken as -name or --name.
@@ -101,7 +94,53 @@ func flagSet(command string, stderr io.Writer) (flags *flag.FlagSet, path *strin
 	asJSON = flags.Bool("json", false, "version: as JSON, with the Docker API versions this build serves; approvals: as the admin listener answers")
 	by = flags.String("by", "", "approvals: who approves or denies, as a note beside the user the admin socket names")
 
+	// Its help is of the flags the command takes
+	flags.Usage = func() {
+		taken := flag.NewFlagSet(flags.Name(), flag.ContinueOnError)
+		taken.SetOutput(stderr)
+
+		flags.VisitAll(func(f *flag.Flag) {
+			if slices.Contains(commandFlags[command], f.Name) {
+				taken.Var(f.Value, f.Name, f.Usage)
+				taken.Lookup(f.Name).DefValue = f.DefValue
+			}
+		})
+
+		fmt.Fprintf(stderr, "Usage of %s:\n", flags.Name())
+		taken.PrintDefaults()
+	}
+
 	return flags, path, docker, asJSON, by
+}
+
+// writableWarnings names the configuration file, and the folders YorvoGate reads scopes from and makes
+// sockets in, that every user on the host may write: who can write one decides what YorvoGate allows, or
+// stands in for a scope's socket.
+func writableWarnings(path string, c *config.Config) []string {
+	var w []string
+
+	look := func(what, path, then string) {
+		if info, err := os.Stat(path); err == nil && info.Mode().Perm()&0o002 != 0 {
+			w = append(w, fmt.Sprintf("%s %s can be written by every user on the host (mode %#o): %s", what, path, info.Mode().Perm(), then))
+		}
+	}
+
+	look("the configuration file", path, "who can write it decides what YorvoGate allows")
+
+	seen := map[string]bool{}
+
+	for _, l := range c.Listeners {
+		if l.Scopes != "" && !seen[l.Scopes] {
+			seen[l.Scopes] = true
+			look("the scopes folder", l.Scopes, "who can write it makes and replaces scopes")
+		}
+
+		if l.ScopeSockets != "" {
+			look("the scope_sockets folder", l.ScopeSockets, "who can write it can put another socket in a scope's place")
+		}
+	}
+
+	return w
 }
 
 // listenerWarnings names a listener's choices that are valid but dangerous, so `check` can point
@@ -199,6 +238,24 @@ func tokenWarnings(l config.Listener, store *scope.Store, names []string) []stri
 	return w
 }
 
+// approvers says who may answer asks, when a listener makes any.
+func approvers(c *config.Config) string {
+	if c.Admin == nil || !slices.ContainsFunc(c.Listeners, func(l config.Listener) bool { return l.Asks() }) {
+		return ""
+	}
+
+	if len(c.Admin.ApproverUIDs) == 0 {
+		return "root alone may see and answer asks (admin.approver_uids lists others)"
+	}
+
+	uids := make([]string, len(c.Admin.ApproverUIDs))
+	for i, uid := range c.Admin.ApproverUIDs {
+		uids[i] = strconv.FormatUint(uint64(uid), 10)
+	}
+
+	return "users " + strings.Join(uids, ", ") + " may see and answer asks, on " + c.Admin.Address
+}
+
 // check reads the configuration, and every scope file of its scoped listeners, as a gate starting
 // now would (it reads the state file, and never writes it). It names every scope file refused.
 func check(path string, docker bool, stdout io.Writer) error {
@@ -223,6 +280,10 @@ func check(path string, docker bool, stdout io.Writer) error {
 		return err
 	}
 
+	if err := gate.CheckSocketFolders(c); err != nil {
+		return err
+	}
+
 	// A webhook's key, read as a post would read it
 	if err := gate.CheckWebhooks(c); err != nil {
 		return err
@@ -230,6 +291,10 @@ func check(path string, docker bool, stdout io.Writer) error {
 
 	for _, d := range c.Deprecations() {
 		fmt.Fprintf(stdout, "warning: %s\n", d)
+	}
+
+	for _, w := range writableWarnings(path, c) {
+		fmt.Fprintf(stdout, "warning: %s\n", w)
 	}
 
 	var refused []string
@@ -286,6 +351,10 @@ func check(path string, docker bool, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "warning: %s\n", warn)
 	}
 
+	if who := approvers(c); who != "" {
+		fmt.Fprintf(stdout, "approvals: %s\n", who)
+	}
+
 	if docker {
 		unsafe, notes := gate.NewDefaults(c).Check(context.Background())
 		if len(unsafe) == 0 {
@@ -299,12 +368,9 @@ func check(path string, docker bool, stdout io.Writer) error {
 			fmt.Fprintf(stdout, "  notice: %s\n", n)
 		}
 
-		for _, warn := range egressLeaks(c, registry) {
-			fmt.Fprintf(stdout, "  warning: %s\n", warn)
-		}
-
-		for _, warn := range gate.TakenWarnings(context.Background(), c, registry) {
-			fmt.Fprintf(stdout, "  warning: %s\n", warn)
+		// They hold names scopes chose
+		for _, warn := range append(egressLeaks(c, registry), gate.TakenWarnings(context.Background(), c, registry)...) {
+			fmt.Fprintf(stdout, "  warning: %s\n", gate.Shown(warn, maxPrinted))
 		}
 	}
 
@@ -406,45 +472,8 @@ func stateWarnings(c *config.Config, registry *scope.Registry, scoped bool) []st
 
 // report logs, once each, what the last reload refused on token listeners (socket-bound listeners
 // log theirs as they close the sockets) and what isn't held across a restart.
-func report(c *config.Config, registry *scope.Registry, reported map[string]string, docker *gate.Docker, log *slog.Logger) {
+func report(c *config.Config, registry *scope.Registry, reported map[string]string, log *slog.Logger) {
 	now := map[string]string{}
-
-	// A scope that has just become egress-free: its running containers on a network that isn't
-	// internal keep their way out until they're disconnected or recreated.
-	for _, l := range c.Listeners {
-		if l.Mode != config.Scoped {
-			continue
-		}
-
-		store := registry.Store(l.Name)
-		names, _, err := store.Scopes()
-		if err != nil {
-			continue
-		}
-
-		for _, name := range names {
-			s, err := store.Get(name)
-			if err != nil || s == nil || (s.Egress != "none" && l.Containers.Egress != "none") {
-				continue
-			}
-
-			key := "egress/" + l.Name + "/" + name
-			now[key] = "none"
-
-			if reported[key] == "none" || docker == nil {
-				continue
-			}
-
-			leaks, err := gate.EgressLeaks(context.Background(), docker, config.Lowest.String(), s.Owner.Key, s.Owner.Value)
-			if err != nil {
-				log.Warn("egress: none", "listener", l.Name, "scope", name, "warning", "its running containers couldn't be checked: "+err.Error())
-			}
-
-			for _, leak := range leaks {
-				log.Warn("egress: none", "listener", l.Name, "scope", name, "warning", "a running container is on a network that isn't internal, and keeps its way out until it's disconnected or recreated", "container", leak)
-			}
-		}
-	}
 
 	// A scope that has expired, told once per expiry
 	for _, l := range c.Listeners {
@@ -501,7 +530,7 @@ func report(c *config.Config, registry *scope.Registry, reported map[string]stri
 	}
 
 	for key, why := range now {
-		if reported[key] == why || strings.HasPrefix(key, "egress/") {
+		if reported[key] == why {
 			continue
 		}
 

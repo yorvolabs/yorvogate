@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/moby/moby/api/types/container"
@@ -68,7 +69,7 @@ func (s *scoped) builder(c *object) error {
 
 	volume := func(name string) (*object, error) { return s.docker.Volume(s.ctx, s.version, name) }
 
-	problems := builderProblems(c.inspection, s.builderProfiles, volume)
+	problems := builderProblems(c.inspection, s.builderProfiles, append([]string{s.daemon.runtime}, s.policy.Runtimes...), volume)
 
 	// An egress-free scope's builder fetches through the orchestrator's proxy, if at all: its RUN
 	// steps would otherwise be the way out.
@@ -89,8 +90,8 @@ func (s *scoped) builder(c *object) error {
 }
 
 // builderProblems lists what's wrong with a builder's configuration. volume reads a volume it
-// mounts, as Docker has it now.
-func builderProblems(c *container.InspectResponse, profiles []string, volume func(string) (*object, error)) []string {
+// mounts, as Docker has it now; runtimes are those it may run under.
+func builderProblems(c *container.InspectResponse, profiles, runtimes []string, volume func(string) (*object, error)) []string {
 	if c == nil || c.HostConfig == nil || c.Config == nil {
 		return []string{"its configuration couldn't be read"}
 	}
@@ -101,16 +102,14 @@ func builderProblems(c *container.InspectResponse, profiles []string, volume fun
 
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 
-	if h.Privileged {
-		add("it's privileged")
+	for _, p := range powers(h, runtimes) {
+		if !slices.Contains(problems, p.builder) {
+			problems = append(problems, p.builder)
+		}
 	}
 
 	if len(h.CapAdd) > 0 {
 		add("it adds capabilities (%s)", strings.Join(h.CapAdd, ", "))
-	}
-
-	if len(h.Devices) > 0 || len(h.DeviceRequests) > 0 || len(h.DeviceCgroupRules) > 0 {
-		add("it has devices")
 	}
 
 	// "-v name:/path" is a named volume, which Docker keeps among the binds; "-v /x:/path" a host path.
@@ -144,10 +143,6 @@ func builderProblems(c *container.InspectResponse, profiles []string, volume fun
 		}
 	}
 
-	if h.PidMode.IsHost() || h.IpcMode.IsHost() || h.UTSMode.IsHost() || h.UsernsMode.IsHost() || h.CgroupnsMode.IsHost() || h.NetworkMode.IsHost() {
-		add("it shares the host's namespaces")
-	}
-
 	if h.PidMode.IsContainer() || h.IpcMode.IsContainer() || h.NetworkMode.IsContainer() || len(h.VolumesFrom) > 0 {
 		add("it joins another container (PidMode, IpcMode, NetworkMode or VolumesFrom)")
 	}
@@ -162,6 +157,8 @@ func builderProblems(c *container.InspectResponse, profiles []string, volume fun
 
 	if user, _, _ := strings.Cut(strings.TrimSpace(c.Config.User), ":"); user == "" || user == "0" || user == "root" {
 		add("it runs as root (User %q): a builder runs as an unprivileged user, as BuildKit's rootless image does", c.Config.User)
+	} else if !unprivileged(c.Config.User) {
+		add("it may run as root (User %q): give it a numeric user from 1 to 2147483647, as BuildKit's rootless image has (1000:1000)", c.Config.User)
 	}
 
 	for _, o := range h.SecurityOpt {
@@ -171,6 +168,19 @@ func builderProblems(c *container.InspectResponse, profiles []string, volume fun
 	}
 
 	return problems
+}
+
+// unprivileged tells whether a container's user ("user" or "user:group") is a number other than root's.
+// Docker reads digits as a user ID, so "00" is root too; and which ID a name has is the image's to say.
+func unprivileged(user string) bool {
+	user, _, _ = strings.Cut(user, ":")
+	if strings.Trim(user, "0123456789") != "" {
+		return false
+	}
+
+	id, err := strconv.ParseInt(user, 10, 32)
+
+	return err == nil && id > 0
 }
 
 // builderOption tells whether a builder may have a security option, as Docker takes it ("key=value"

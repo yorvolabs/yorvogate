@@ -117,11 +117,13 @@ func TestAWebSocketsHandshakeIsForwarded(t *testing.T) {
 		t.Errorf("attach-websocket: %v %v", out, err)
 	}
 
+	given["Upgrade"] = []string{"tcp"}
 	out, dropped, err := forwarded(given, "container.attach", true)
 	if err != nil || out.Get("Sec-Websocket-Key") != "" || !slices.Contains(dropped, "Sec-Websocket-Key") {
 		t.Errorf("attach (not a WebSocket): %v %v %v", out, dropped, err)
 	}
 
+	given["Upgrade"] = []string{"websocket"}
 	given["Sec-Websocket-Key"] = []string{strings.Repeat("k", 65)}
 	if _, _, err := forwarded(given, "container.attach-websocket", true); err == nil {
 		t.Error("a key longer than 64 bytes")

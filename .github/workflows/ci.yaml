@@ -164,9 +164,13 @@ jobs:
         run: test/ci/gate-mutation.sh check
       - name: The mutation job check catches a file left to no job
         run: test/ci/gate-mutation-test.sh
-      - name: 1.0's contract is as 1.0.0-rc.1 has it
+      - name: The fuzzing script fails a target that barely runs
+        run: test/ci/fuzz-test.sh
+      - name: 1.0's contract is as its last candidate has it, or 1.0.0 once it's out
         run: test/ci/contract-frozen.sh
-      - name: The release check refuses a 1.x release before 1.0.0-rc.1, and a tag signed under another name
+      - name: That check catches an edit of what a release froze, and a checkout without the tags
+        run: test/ci/contract-frozen-test.sh
+      - name: The release check refuses a 1.x release out of order, and a tag signed under another name
         run: test/ci/release-check-test.sh
       - name: Images are built with BuildKit by one digest, without QEMU
         run: test/ci/pinned-builders.sh
@@ -338,4 +342,4 @@ jobs:
         env:
           CGO_ENABLED: '0'
           YGD_DOCKER: /var/run/docker.sock
-        run: go test -count=1 -timeout 40m -run TestAgainstARealDocker -v ./
+        run: go test -count=1 -timeout 40m -run 'TestAgainstARealDocker|TestTheEscapesWouldWorkWithoutTheGate' -v ./

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/yorvolabs/yorvogate/schemas/yorvogate-config.v1.schema.json",
   "title": "YorvoGate configuration, format 1",
-  "description": "The YAML configuration (docs/configuration.md). YorvoGate itself is stricter in places (an address's host and port, a path's form, the listeners' names and addresses being their own): run yorvogate check. The version is required from YorvoGate 0.4 (0.3 read a file without one as version 1).",
+  "description": "The YAML configuration (docs/configuration.md). YorvoGate itself is stricter in places (an address's host and port, a path's form, the listeners' names and addresses being their own): run yorvogate check. The version is required from YorvoGate 0.4 (0.3 read a file without one as version 1). A setting written empty (0, or an empty text or list) is as one left out, where this takes it; one with no value at all (null) is too, and this doesn't say so.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "upstream", "listeners"],
@@ -17,25 +17,25 @@
         "max": {"$ref": "#/$defs/apiVersion"}
       }
     },
-    "body_limit": {"type": "integer", "minimum": 4096, "maximum": 67108864},
-    "load_limit": {"type": "integer", "minimum": 1048576, "maximum": 274877906944},
-    "state_file": {"type": "string", "pattern": "^/.*[^/]$"},
-    "admin": {"type": "object", "additionalProperties": false, "required": ["address"], "properties": {"address": {"type": "string", "pattern": "^(unix:///|tcp://)"}, "socket_group": {"type": "string"}, "scope_labels": {"type": "boolean"}}},
-    "spool": {"type": "object", "additionalProperties": false, "properties": {"dir": {"type": "string", "pattern": "^/"}, "limit": {"type": "integer", "minimum": 1048576, "maximum": 1099511627776}, "loads": {"type": "integer", "minimum": 1, "maximum": 64}, "ratio": {"type": "integer", "anyOf": [{"const": 0}, {"minimum": 2, "maximum": 1000}]}, "unpacked": {"type": "integer", "minimum": 67108864, "maximum": 4398046511104}}},
+    "body_limit": {"type": "integer", "anyOf": [{"const": 0}, {"minimum": 4096, "maximum": 67108864}]},
+    "load_limit": {"type": "integer", "anyOf": [{"const": 0}, {"minimum": 1048576, "maximum": 274877906944}]},
+    "state_file": {"type": "string", "pattern": "^(/.*[^/])?$"},
+    "admin": {"type": "object", "additionalProperties": false, "required": ["address"], "properties": {"address": {"type": "string", "pattern": "^(unix:///|tcp://)"}, "socket_group": {"anyOf": [{"type": "string", "pattern": "^([a-z_][a-z0-9_-]{0,31}|[0-9]{1,10})?$"}, {"type": "integer", "minimum": 0, "maximum": 9999999999}]}, "scope_labels": {"type": "boolean"}, "approver_uids": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 4294967295}, "description": "The users who may list, see and answer asks on the admin socket (root alone when it isn't set)."}}},
+    "spool": {"type": "object", "additionalProperties": false, "properties": {"dir": {"type": "string", "pattern": "^(/|$)"}, "limit": {"type": "integer", "anyOf": [{"const": 0}, {"minimum": 1048576, "maximum": 1099511627776}]}, "loads": {"type": "integer", "anyOf": [{"const": 0}, {"minimum": 1, "maximum": 64}]}, "ratio": {"type": "integer", "anyOf": [{"const": 0}, {"minimum": 2, "maximum": 1000}]}, "unpacked": {"type": "integer", "anyOf": [{"const": 0}, {"minimum": 67108864, "maximum": 4398046511104}]}}},
     "daemon": {"type": "object", "additionalProperties": false, "properties": {"without_lsm": {"type": "boolean"}}},
-    "shutdown_grace": {"type": "string", "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$", "description": "How long a stop waits for requests and streams to end before it closes them: a Go duration from 0s to 10m (default 8s)."},
+    "shutdown_grace": {"anyOf": [{"const": 0}, {"type": "string", "pattern": "^(0|([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+)?$"}], "description": "How long a stop waits for requests and streams to end before it closes them: a Go duration from 0s to 10m (default 8s)."},
     "limits": {
       "type": "object",
       "additionalProperties": false,
       "description": "What every scoped listener's connections may hold together (trusted and admin listeners aren't counted). Changed only by a restart.",
       "properties": {
-        "connections": {"type": "integer", "minimum": 16, "maximum": 1048576, "description": "Connections every scoped listener may have open together (default 4096)."}
+        "connections": {"type": "integer", "anyOf": [{"const": 0}, {"minimum": 16, "maximum": 1048576}], "description": "Connections every scoped listener may have open together (default 4096)."}
       }
     },
     "listeners": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/listener"}}
   },
   "$defs": {
-    "apiVersion": {"type": "string", "pattern": "^[1-9][0-9]*\\.(0|[1-9][0-9]*)$"},
+    "apiVersion": {"type": "string", "pattern": "^([1-9][0-9]*\\.(0|[1-9][0-9]*))?$"},
     "absolute": {"type": "string", "pattern": "^/"},
     "pin": {"type": "object", "additionalProperties": false, "required": ["sha256"], "properties": {"sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}},
     "listener": {
@@ -47,7 +47,7 @@
         "address": {"type": "string", "pattern": "^(tcp://.+:[0-9]+|unix:///.*)$"},
         "mode": {"enum": ["trusted", "scoped"]},
         "scope_sockets": {"$ref": "#/$defs/absolute"},
-        "socket_group": {"anyOf": [{"type": "string", "pattern": "^([a-z_][a-z0-9_-]{0,31}|[0-9]{1,10})$"}, {"type": "integer", "minimum": 0, "maximum": 9999999999}]},
+        "socket_group": {"anyOf": [{"type": "string", "pattern": "^([a-z_][a-z0-9_-]{0,31}|[0-9]{1,10})?$"}, {"type": "integer", "minimum": 0, "maximum": 9999999999}]},
         "allow": {
           "type": "object",
           "minProperties": 1,
@@ -67,19 +67,19 @@
           "properties": {
             "certificate": {"$ref": "#/$defs/absolute"},
             "key": {"$ref": "#/$defs/absolute"},
-            "client_ca": {"$ref": "#/$defs/absolute"}
+            "client_ca": {"type": "string", "pattern": "^/"}
           }
         },
         "plaintext": {"const": "i-understand"},
-        "clients": {"type": "array", "items": {"$ref": "#/$defs/pin"}},
+        "clients": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/pin"}},
         "require_peer_uids": {"type": "boolean"},
         "limits": {
           "type": "object",
           "additionalProperties": false,
           "description": "A scoped listener's: what one scope may hold on it.",
           "properties": {
-            "connections": {"type": "integer", "minimum": 1, "maximum": 4096, "description": "Connections one scope may have open (default 64)."},
-            "requests": {"type": "integer", "minimum": 1, "maximum": 4096, "description": "Requests one scope may have in flight, streams included (default 64)."}
+            "connections": {"type": "integer", "anyOf": [{"const": 0}, {"minimum": 1, "maximum": 4096}], "description": "Connections one scope may have open (default 64)."},
+            "requests": {"type": "integer", "anyOf": [{"const": 0}, {"minimum": 1, "maximum": 4096}], "description": "Requests one scope may have in flight, streams included (default 64)."}
           }
         },
         "approvable": {
@@ -89,8 +89,8 @@
           "description": "A scoped listener's: what a person may approve beyond its policy (docs/configuration.md#asking-a-person). Each must be wider than the listener's own; needs the admin listener on a unix socket.",
           "properties": {
             "capabilities": {"type": "array", "items": {"enum": ["NET_ADMIN", "NET_RAW", "NET_BROADCAST", "IPC_LOCK", "SYS_NICE", "SYS_RESOURCE", "LINUX_IMMUTABLE"]}, "description": "Only these can ever be approvable; none containers.capabilities allows already."},
-            "max_memory": {"type": "integer", "minimum": 1, "description": "Bytes, above containers.max_memory (which it needs)."},
-            "max_pids": {"type": "integer", "minimum": 1, "description": "Above containers.max_pids (which it needs)."},
+            "max_memory": {"type": "integer", "minimum": 0, "description": "Bytes, above containers.max_memory (which it needs)."},
+            "max_pids": {"type": "integer", "minimum": 0, "description": "Above containers.max_pids (which it needs)."},
             "registries": {"type": "array", "items": {"type": "string"}, "description": "Registries' hosts, besides pulls.registries."}
           }
         },
@@ -99,9 +99,9 @@
           "additionalProperties": false,
           "description": "A scoped listener's, with approvable: how its asks are held and kept.",
           "properties": {
-            "hold": {"type": "string", "description": "How long a request waits for an answer: a duration from 0s to 60s (default 30s)."},
+            "hold": {"anyOf": [{"type": "string"}, {"const": 0}], "description": "How long a request waits for an answer: a duration from 0s to 60s (default 30s)."},
             "lifetime": {"type": "string", "description": "How long an ask, and its approval, lasts: a duration from 1m to 1h (default 10m)."},
-            "pending": {"type": "integer", "minimum": 1, "maximum": 16, "description": "A scope's asks waiting at once (default 4)."},
+            "pending": {"type": "integer", "anyOf": [{"const": 0}, {"minimum": 1, "maximum": 16}], "description": "A scope's asks waiting at once (default 4)."},
             "webhook": {
               "type": "object",
               "additionalProperties": false,
@@ -150,7 +150,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "registries": {"type": "array", "items": {"type": "string", "pattern": "^(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*)(:[0-9]{1,5})?$"}},
+        "registries": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*)(:[0-9]{1,5})?$"}},
         "platforms": {"type": "array", "items": {"type": "string", "pattern": "^[a-z0-9_.-]+/[a-z0-9_.-]+(/[a-z0-9_.-]+)?$"}}
       }
     },

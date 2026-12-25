@@ -112,8 +112,14 @@ type docker struct {
 	imagesWriter func(io.Writer)
 	// How many bytes those writers have written: once it stops growing, every answer is at rest
 	written atomic.Int64
+	// The status of its answers to a client, when a test sets it
+	answerStatus int
+	// How long it takes over a client's request before it answers
+	late time.Duration
 	// Whether it's down (restarting): no answer at all
 	down bool
+	// It answers an archive's upload without reading it
+	noArchives bool
 	// The oldest API version it serves ("1.40" unless a test changes it), and a version answer
 	// without it
 	apiMin   string
@@ -269,6 +275,71 @@ var (
 	dockerReadonlyPaths = []string{"/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"}
 )
 
+// containerVolumes are the volumes the usual containers mount.
+var containerVolumes = map[string][]string{blogPHP: {"blog_data"}}
+
+// mountsOf are a container's mounts as Docker reports them, from what its HostConfig asks for.
+func (d *docker) mountsOf(id string) []map[string]any {
+	d.mu.Lock()
+	h := d.hostConfigs[id]
+	d.mu.Unlock()
+
+	mounts := []map[string]any{}
+	add := func(kind, source string) {
+		m := map[string]any{"Type": kind, "Source": source, "Destination": "/d", "RW": true}
+		if kind == "volume" {
+			m["Name"], m["Source"], m["Driver"] = source, "/var/lib/docker/volumes/"+source+"/_data", "local"
+		}
+
+		mounts = append(mounts, m)
+	}
+
+	for _, v := range containerVolumes[id] {
+		add("volume", v)
+	}
+
+	binds, _ := h["Binds"].([]string)
+	for _, b := range binds {
+		source, _, _ := strings.Cut(b, ":")
+		if strings.HasPrefix(source, "/") {
+			add("bind", source)
+		} else {
+			add("volume", source)
+		}
+	}
+
+	asked, _ := h["Mounts"].([]map[string]any)
+	for _, m := range asked {
+		source, _ := m["Source"].(string)
+		if source == "" && m["Type"] == "volume" {
+			source = "jane_hostbind" // the volume Docker made with the mount's options
+		}
+
+		add(m["Type"].(string), source)
+	}
+
+	from, _ := h["VolumesFrom"].([]string)
+	for _, f := range from {
+		other, _, _ := strings.Cut(f, ":")
+		if o := find(d.allContainers(), other); o != nil {
+			mounts = append(mounts, d.mountsOf(o.id)...)
+		}
+	}
+
+	return mounts
+}
+
+// on tells whether a container matches a list's network and volume filters.
+func (d *docker) on(id string, filters map[string][]string) bool {
+	if n := filters["network"]; len(n) > 0 && !slices.Contains(containerNetworks[id], n[0]) {
+		return false
+	}
+
+	v := filters["volume"]
+
+	return len(v) == 0 || slices.ContainsFunc(d.mountsOf(id), func(m map[string]any) bool { return m["Name"] == v[0] })
+}
+
 // dockerHostname is the hostname Docker gives a container that wasn't given one.
 func dockerHostname(id string) string { return id[:min(12, len(id))] }
 
@@ -340,10 +411,12 @@ var (
 	// jane_stolen has jane's prefix but blog's label: a name doesn't make a volume jane's.
 	// jane_hostbind has jane's label but a local driver that binds the host root: owned, yet unsafe to mount.
 	volumes = []fakeObject{{"jane_data", "jane_data", jane}, {"blog_data", "blog_data", blog}, {"jane_stolen", "jane_stolen", blog}, {"jane_hostbind", "jane_hostbind", jane}, {"buildx_buildkit_jane0_state", "buildx_buildkit_jane0_state", nil}}
-	execs   = map[string]string{"exec-agent": janeAgent, "exec-jane": janePHP, "exec-blog": blogPHP, "exec-dial": janeBuilder, "exec-dial-as-docker-says": janeBuilder, "exec-shell": janeBuilder, "exec-dial-root": janeBuilder}
+	execs   = map[string]string{"exec-agent": janeAgent, "exec-jane": janePHP, "exec-blog": blogPHP, "exec-privileged": janePHP, "exec-unreported": janePHP, "exec-dial": janeBuilder, "exec-dial-as-docker-says": janeBuilder, "exec-shell": janeBuilder, "exec-dial-root": janeBuilder}
 	// What each exec runs (the others, a shell)
 	execCommands = map[string]map[string]any{
-		"exec-dial": {"entrypoint": "buildctl", "arguments": []string{"dial-stdio"}},
+		"exec-unreported": {"entrypoint": "sh", "arguments": []string{}},
+		"exec-privileged": {"entrypoint": "sh", "arguments": []string{}, "privileged": true, "user": "0"},
+		"exec-dial":       {"entrypoint": "buildctl", "arguments": []string{"dial-stdio"}},
 		// As Docker 29.9.2 reports it: the container's user, privileged false
 		"exec-dial-as-docker-says": {"tty": false, "entrypoint": "buildctl", "arguments": []string{"dial-stdio"}, "privileged": false, "user": "1000:1000"},
 		"exec-dial-root":           {"entrypoint": "buildctl", "arguments": []string{"dial-stdio"}, "user": "0"},
@@ -360,7 +433,7 @@ var (
 	}
 
 	inspection   = regexp.MustCompile(`^/v[0-9.]+/(containers|networks|volumes|exec)/([^/]+)(/json)?$`)
-	shortID      = regexp.MustCompile(`^(sha256:)?[0-9a-f]{4,64}$`)
+	shortID      = regexp.MustCompile(`^(sha256:)?[0-9a-f]{1,64}$`)
 	imageLookup  = regexp.MustCompile(`^/v[0-9.]+/images/(.+)/json$`)
 	imageHistory = regexp.MustCompile(`^/v[0-9.]+/images/(.+)/history$`)
 )
@@ -389,7 +462,7 @@ func findImage(ref string) *fakeImage {
 			return img
 		}
 
-		// By its ID, or (as Docker takes one) as few as 4 of its digits
+		// By its ID, or a few of its digits
 		if img.id == ref || shortID.MatchString(ref) && strings.HasPrefix(strings.TrimPrefix(img.id, "sha256:"), strings.TrimPrefix(ref, "sha256:")) {
 			return img
 		}
@@ -406,13 +479,32 @@ func findImage(ref string) *fakeImage {
 
 func find(objects []fakeObject, key string) *fakeObject {
 	for i := range objects {
-		if objects[i].id == key || objects[i].name == key || (len(key) >= 4 && strings.HasPrefix(objects[i].id, key)) {
+		if objects[i].id == key || objects[i].name == key {
 			return &objects[i]
 		}
 	}
 
+	if m := withPrefix(objects, key); len(m) == 1 {
+		return m[0]
+	}
+
 	return nil
 }
+
+// withPrefix are the objects whose ID starts with key: Docker takes a prefix one object has.
+func withPrefix(objects []fakeObject, key string) []*fakeObject {
+	var found []*fakeObject
+
+	for i := range objects {
+		if hexDigits.MatchString(key) && strings.HasPrefix(objects[i].id, key) {
+			found = append(found, &objects[i])
+		}
+	}
+
+	return found
+}
+
+var hexDigits = regexp.MustCompile(`^[0-9a-f]+$`)
 
 func startDocker(t testing.TB) *docker {
 	t.Helper()
@@ -431,6 +523,16 @@ func startDocker(t testing.TB) *docker {
 
 		if down {
 			if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
+				_ = conn.Close()
+			}
+
+			return
+		}
+
+		if d.noArchives && r.Method == http.MethodPut {
+			if conn, buffered, err := http.NewResponseController(w).Hijack(); err == nil {
+				_, _ = io.WriteString(conn, "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+				_, _ = io.Copy(io.Discard, buffered)
 				_ = conn.Close()
 			}
 
@@ -462,9 +564,15 @@ func startDocker(t testing.TB) *docker {
 			d.holding.Add(-1)
 		}
 
-		if r.Header.Get("Upgrade") == "tcp" {
+		if r.Header.Get("Upgrade") != "" {
+			// Docker switches to its own protocol, whatever was asked for
+			to := "tcp"
+			if strings.HasSuffix(r.URL.Path, "/attach/ws") {
+				to = "websocket"
+			}
+
 			conn, buffered, _ := w.(http.Hijacker).Hijack()
-			_, _ = buffered.WriteString("HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+			_, _ = buffered.WriteString("HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: " + to + "\r\n\r\n")
 			_ = buffered.Flush()
 			_, _ = io.Copy(conn, buffered)
 			_ = conn.Close()
@@ -472,6 +580,7 @@ func startDocker(t testing.TB) *docker {
 			return
 		}
 
+		time.Sleep(d.late)
 		w.Header().Set("Content-Type", "application/json")
 		// Docker sends its API version with every answer
 		w.Header().Set("Api-Version", d.apiVersion())
@@ -487,8 +596,12 @@ func startDocker(t testing.TB) *docker {
 		}
 
 		d.mu.Lock()
-		writeAnswer := d.answerWriter
+		writeAnswer, answerStatus := d.answerWriter, d.answerStatus
 		d.mu.Unlock()
+
+		if answerStatus != 0 {
+			w.WriteHeader(answerStatus)
+		}
 
 		// Answers a rule changes: the image list, and the shared network with every scope on it
 		switch {
@@ -601,6 +714,10 @@ func (d *docker) inspect(w http.ResponseWriter, r *http.Request) {
 		}
 
 		for _, c := range labelled(d.allContainers(), r.URL.Query().Get("filters")) {
+			if !d.on(c.id, filters) {
+				continue
+			}
+
 			state := "running"
 			if c.id == janeAgent {
 				state = "exited"
@@ -773,7 +890,7 @@ func (d *docker) inspect(w http.ResponseWriter, r *http.Request) {
 			}
 			d.mu.Unlock()
 
-			answer = map[string]any{"Id": o.id, "Name": "/" + o.name, "Config": map[string]any{"Labels": o.labels, "Hostname": hostname}, "HostConfig": host, "NetworkSettings": map[string]any{"Networks": settings}}
+			answer = map[string]any{"Id": o.id, "Name": "/" + o.name, "Config": map[string]any{"Labels": o.labels, "Hostname": hostname}, "HostConfig": host, "Mounts": d.mountsOf(o.id), "NetworkSettings": map[string]any{"Networks": settings}}
 			if o.id == janeBuilder {
 				d.mu.Lock()
 				answer = d.builder
@@ -796,7 +913,7 @@ func (d *docker) inspect(w http.ResponseWriter, r *http.Request) {
 		if c, ok := execs[m[2]]; ok {
 			process := execCommands[m[2]]
 			if process == nil {
-				process = map[string]any{"entrypoint": "sh", "arguments": []string{"-c", "id"}}
+				process = map[string]any{"tty": false, "entrypoint": "sh", "arguments": []string{"-c", "id"}, "privileged": false}
 			}
 
 			answer = map[string]any{"ID": m[2], "ContainerID": c, "ProcessConfig": process}
@@ -804,6 +921,12 @@ func (d *docker) inspect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if answer == nil {
+		if of := map[string][]fakeObject{"containers": d.allContainers(), "networks": networks}[m[1]]; len(withPrefix(of, m[2])) > 1 {
+			http.Error(w, `{"message":"multiple IDs found with provided prefix"}`, http.StatusBadRequest)
+
+			return
+		}
+
 		http.Error(w, `{"message":"no such object"}`, http.StatusNotFound)
 
 		return

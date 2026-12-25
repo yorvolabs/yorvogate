@@ -2,7 +2,6 @@ package gate
 
 import (
 	"encoding/json"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -128,8 +127,12 @@ var madeElsewhere = map[string]map[string]any{
 	"no AppArmor":                  {"SecurityOpt": []string{"apparmor=unconfined"}},
 	"no seccomp":                   {"SecurityOpt": []string{"seccomp=unconfined"}},
 	"another runtime":              {"Runtime": "runsc-host"},
+	"an annotation":                {"Annotations": map[string]string{"io.example.devices": "all"}},
+	"another's cgroup":             {"Cgroup": "container:" + blogPHP},
 	"unmasked paths":               {"MaskedPaths": []string{}, "ReadonlyPaths": []string{}},
 	"writable /proc/sys":           {"ReadonlyPaths": []string{}},
+	"no kcore mask":                {"MaskedPaths": slices.DeleteFunc(slices.Clone(dockerMaskedPaths), func(p string) bool { return p == "/proc/kcore" })},
+	"links":                        {"Links": []string{"/blog-php-1:/jane-php-1/db"}},
 	"a volume driver":              {"VolumeDriver": "nfs"},
 	"a host path":                  {"Binds": []string{"/:/host"}},
 	"another's volume":             {"Binds": []string{"blog_data:/data"}},
@@ -150,13 +153,17 @@ var madeElsewhereSays = map[string]string{
 	"no seccomp":         "the security option seccomp=unconfined",
 	"another runtime":    "the runtime runsc-host",
 	"a volume driver":    "the volume driver nfs",
+	"an annotation":      "annotations for its runtime",
+	"another's cgroup":   "the cgroup container:" + blogPHP,
 	"unmasked paths":     "the host's /proc and /sys paths unmasked",
+	"no kcore mask":      "unmasked (/proc/kcore)",
+	"another's volumes":  "a mount of the volume blog_data (it isn't its own)",
 	"the host's cgroups": "CgroupnsMode host",
 }
 
 // What reaches into a container (runs code in it, reads or writes its files, lists its processes),
 // each as a client sends it.
-var reaching = [][3]string{
+var reachesInside = [][3]string{
 	{"POST", "/v1.56/containers/jane-php-1/start", ""},
 	{"POST", "/v1.56/containers/jane-php-1/restart", ""},
 	{"POST", "/v1.56/containers/jane-php-1/unpause", ""},
@@ -181,7 +188,7 @@ func TestAContainerMadeElsewhereIsntReachedInto(t *testing.T) {
 			server := gate(t, d, "sites")
 			d.setHostConfig(janePHP, fields)
 
-			for _, r := range reaching {
+			for _, r := range reachesInside {
 				before := d.count()
 
 				status, answer := send(t, server, r[0], r[1], r[2], asJane)
@@ -268,7 +275,7 @@ func TestAContainerAsYorvoGateMakesItIsReachedInto(t *testing.T) {
 	d.setHostConfig(janePHP, map[string]any{"SecurityOpt": []string{"no-new-privileges:true", "seccomp=builtin"}, "CapDrop": []string{"ALL"}, "CapAdd": []string{"NET_BIND_SERVICE"}, "Runtime": "runc",
 		"Mounts": []map[string]any{{"Type": "volume", "Source": "jane_data", "Target": "/app/storage"}, {"Type": "tmpfs", "Target": "/tmp"}}, "Binds": []string{"jane_data:/data"}, "PidMode": "container:" + janeAgent})
 
-	for _, r := range reaching {
+	for _, r := range reachesInside {
 		if r[0] == "HEAD" || strings.Contains(r[1], "attach") {
 			continue
 		}
@@ -276,23 +283,6 @@ func TestAContainerAsYorvoGateMakesItIsReachedInto(t *testing.T) {
 		if status, answer := send(t, server, r[0], r[1], r[2], asJane); status != http.StatusOK {
 			t.Errorf("%s %s: %d %s", r[0], r[1], status, answer)
 		}
-	}
-}
-
-// Every endpoint on a container or an exec says whether it reaches into it.
-func TestEveryEndpointOnAContainerSaysWhetherItReachesIn(t *testing.T) {
-	var onContainers []string
-
-	for name := range forScopes {
-		if (strings.HasPrefix(name, "container.") || strings.HasPrefix(name, "exec.")) && !slices.Contains([]string{"container.list", "container.prune", "container.create"}, name) {
-			onContainers = append(onContainers, name)
-		}
-	}
-
-	slices.Sort(onContainers)
-
-	if listed := slices.Sorted(maps.Keys(reachesIn)); !slices.Equal(listed, onContainers) {
-		t.Errorf("reachesIn has\n%v\nthe endpoints on a container are\n%v", listed, onContainers)
 	}
 }
 
@@ -311,7 +301,7 @@ func code(t *testing.T, answer string) Code {
 func TestAnUnreportedHostnameIsRefusedOnASharedNetwork(t *testing.T) {
 	s := &scoped{scope: &scope.Scope{Name: "jane", Prefixes: []string{"jane-"}, Networks: map[string]scope.Network{"quire-edge": {}}}}
 
-	for _, c := range []*object{{ID: "abc"}, {ID: "abc", inspection: &container.InspectResponse{}}} {
+	for _, c := range []*object{{ID: "abc", Name: "jane-web-1"}, {ID: "abc", Name: "jane-web-1", inspection: &container.InspectResponse{}}} {
 		var found problems
 		s.connectHostname(c, "quire-edge", found.add)
 

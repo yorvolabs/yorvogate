@@ -362,6 +362,22 @@ refused "read blog's image" "No such image" as jane docker image inspect ygc-blo
 refused "tag blog's image" "No such image" as jane docker tag ygc-blog/app:1 ygc-jane/stolen:1
 refused "retag a shared name" "image namespaces" as jane docker tag alpine:3.22 alpine:yorvogate-hijack
 refused "remove a shared image" "image namespaces" as jane docker rmi alpine:3.22
+# By too few digits of an ID, which Docker would take, or in a filter: answered as nothing
+blogs=$(direct inspect ygc-blog-app-1 --format '{{.Id}}')
+janes=$(direct inspect ygc-jane-app-1 --format '{{.Id}}')
+status "blog's container, by 6 digits of its ID" 404 jane GET "/v1.56/containers/$(printf '%.6s' "$blogs")/json"
+status "its own container, by 6 digits of its ID" 404 jane GET "/v1.56/containers/$(printf '%.6s' "$janes")/json"
+status "its own container, by 12 digits of its ID" 200 jane GET "/v1.56/containers/$(printf '%.12s' "$janes")/json"
+refused "a list since blog's container" "No such container" as jane docker ps -a --filter since=ygc-blog-app-1
+works "a list since its own container" as jane docker ps -a --filter since=ygc-jane-app-1
+refused "a list by a few digits of an ID" "12 to 64 of its digits" as jane docker ps -a --filter "id=$(printf '%.6s' "$blogs")"
+refused "images since blog's" "No such image" as jane docker image ls --filter since=ygc-blog/app:1
+works "images since a shared one" as jane docker image ls --filter since=alpine:3.22
+if [ "$(as jane docker ps -a --filter ancestor=ygc-blog/app:1 -q 2>&1)" = "" ]; then ok "a list of what runs blog's image is empty"; else ko "a list of what runs blog's image" "$(as jane docker ps -a --filter ancestor=ygc-blog/app:1 2>&1)"; fi
+# What an image's and a network's answers say of who else uses them
+seen=$(as jane docker image inspect alpine:3.22 2>&1; as jane docker network inspect ygc-jane_default 2>&1; request jane GET "/v1.56/images/json?manifests=1&shared-size=1" | nc 127.0.0.1 2376)
+if printf '%s' "$seen" | grep -q "$janes" && ! printf '%s' "$seen" | grep -q "$blogs\|ygc-blog\|IPsInUse"; then ok "an image's and a network's answers: nothing of blog's"; else ko "an image's and a network's answers name blog's, or not its own" "$(printf '%s' "$seen" | grep -o "$blogs\|ygc-blog[^\"]*\|IPsInUse" | sort -u)"; fi
+status "a null ulimit" 400 jane POST /v1.56/containers/create?name=ygc-jane-evil-1 '{"Image":"alpine:3.22","HostConfig":{"Ulimits":[null]}}'
 refused "push" "isn't allowed" as jane docker push ygc-jane/app:1
 refused "a privileged exec" "a privileged exec isn't allowed" as jane docker exec --privileged ygc-jane-app-1 true
 
@@ -427,7 +443,7 @@ if printf '%s' "$output" | grep -q "yorvogate: container.create ygc-jane-evil-2:
 else
 	ko "the CLI shows the message, and only it" "$output"
 fi
-# An image all of whose names are blog's, run by its ID: by a few of its digits (Docker takes 4), or whole
+# An image all of whose names are blog's, run by its ID: by a few of its digits, or whole
 printf 'FROM alpine:3.22\nLABEL ygc=blog-only\n' | direct build -q --label "$yorvolabs_label" -t ygc-blog/only:1 - >/dev/null
 only=$(direct image inspect ygc-blog/only:1 --format '{{.Id}}' | sed 's/^sha256://')
 short=$(printf '%.6s' "$only")
@@ -437,7 +453,9 @@ status "a container of blog's image, by a short ID" 404 jane POST /v1.56/contain
 status "a container of blog's image, by its ID" 404 jane POST /v1.56/containers/create?name=ygc-jane-evil-1 "$(printf "$create" '' | sed "s|alpine:3.22|sha256:$only|")"
 shared=$(direct image inspect alpine:3.22 --format '{{.Id}}' | sed 's/^sha256://')
 # shellcheck disable=SC2059
-status "a container of a shared image, by a short ID" 201 jane POST /v1.56/containers/create?name=ygc-jane-short-1 "$(printf "$create" '' | sed "s|alpine:3.22|$(printf '%.6s' "$shared")|")"
+status "a container of a shared image, by too few digits of its ID" 404 jane POST /v1.56/containers/create?name=ygc-jane-short-1 "$(printf "$create" '' | sed "s|alpine:3.22|$(printf '%.11s' "$shared")|")"
+# shellcheck disable=SC2059
+status "a container of a shared image, by its short ID" 201 jane POST /v1.56/containers/create?name=ygc-jane-short-1 "$(printf "$create" '' | sed "s|alpine:3.22|$(printf '%.12s' "$shared")|")"
 direct rm -f ygc-jane-short-1 >/dev/null 2>&1
 # What a container runs is the image checked, named by what Docker answered: "name@ID" on the
 # containerd store, the ID on the classic one (the store as Docker's /info says it, not as YorvoGate

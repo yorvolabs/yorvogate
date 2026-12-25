@@ -29,8 +29,9 @@ const ownerLabel = "org.yorvolabs.bench"
 // sends it.)
 const projectLabel = "org.yorvolabs.project"
 
-// Scopes are named site00000, site00001, …: on the token listener a scope's objects are owned by
-// t<name>, on the scope sockets' by s<name>, so the two never share a name.
+// Scopes are named site00000, site00001, … on the scope sockets, and tsite00000, tsite00001, … on the
+// token listener, as a name is one scope on every listener. Their objects are owned by ssite00000 and
+// tsite00000, so the two never share a name.
 func scopeName(i int) string { return fmt.Sprintf("site%05d", i) }
 
 func tokenOf(name string) string { return "token-" + name + "-0123456789abcdef" }
@@ -77,7 +78,7 @@ func writeGate(o options, n int) (*gate, string, error) {
 
 	for i := range n {
 		name := scopeName(i)
-		if err := writeScope(dir, "tokens", name, "t"+name, tokenOf(name)); err != nil {
+		if err := writeScope(dir, "tokens", "t"+name, "t"+name, tokenOf("t"+name)); err != nil {
 			return nil, "", err
 		}
 
@@ -196,9 +197,10 @@ func startGate(o options, g *gate, path string) error {
 		}
 
 		if time.Since(started) > 10*time.Minute {
+			log := g.lastLog()
 			g.stop()
 
-			return fmt.Errorf("the gate with %d scopes isn't up after 10 minutes:\n%s", g.scopes, g.lastLog())
+			return fmt.Errorf("the gate with %d scopes isn't up after 10 minutes:\n%s", g.scopes, log)
 		}
 
 		time.Sleep(10 * time.Millisecond)
@@ -208,14 +210,15 @@ func startGate(o options, g *gate, path string) error {
 
 	// Decided means Docker's defaults are read: a refusal for the endpoint, not for the defaults
 	for deadline := time.Now().Add(time.Minute); ; time.Sleep(50 * time.Millisecond) {
-		if status, _, _ := refusedByToken(g, scopeName(0)); status == http.StatusForbidden {
+		if status, _, _ := refusedByToken(g, "t"+scopeName(0)); status == http.StatusForbidden {
 			return nil
 		}
 
 		if time.Now().After(deadline) {
+			log := g.lastLog()
 			g.stop()
 
-			return fmt.Errorf("the gate doesn't decide a scope's request after a minute:\n%s", g.lastLog())
+			return fmt.Errorf("the gate doesn't decide a scope's request after a minute:\n%s", log)
 		}
 	}
 }
