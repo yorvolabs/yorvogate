@@ -9,6 +9,11 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 - A container create, or a network connect, whose hostname on a shared network isn't one of the scope's names or its aliases there is refused (`policy.network`). Leave the hostname unset, or use a name under the scope's prefixes.
 - Starting, restarting, unpausing, attaching to, exec'ing in, copying to or from, exporting or listing the processes of one of a scope's containers that has what the scope may not have is refused (`scope.container-host-access`), and so is a create that joins its namespaces or volumes. Recreate such a container through the scope's listener.
 
+### Security
+
+- **A scope could take another scope's name in Docker's DNS through a container's hostname** (1.0.0-rc.1, 0.5.2 and earlier). Docker gives a container's hostname as one of its DNS names on every network it joins, and YorvoGate checked only its name and aliases. On a shared network, such as one an orchestrator's reverse proxy joins for each site, a scope could set its container's hostname to another scope's claimed alias or container name, and the proxy could send that scope's traffic to it. A hostname on a shared network is now one of the scope's names or its aliases there, at create and at connect ([scope files](docs/configuration.md#scope-files-scoped-listeners)).
+- **A scope could use one of its containers made elsewhere with what the scope may not have** (1.0.0-rc.1, 0.5.2 and earlier). YorvoGate took a container with the scope's owner label as the scope's, and checked what it has only when the scope created it. One made for the scope by an orchestrator on a trusted listener, or before the scope existed, with the host's namespaces, devices or paths, could be run in, read, written or joined by the scope. Those are now refused, with the new reason code `scope.container-host-access`. The scope may still inspect, stop and remove it ([a container made elsewhere](docs/configuration.md#a-container-made-elsewhere)).
+
 ### Changed
 
 - A release's image is signed in a job of its own, which runs only cosign: the job that builds and scans the image can't sign. The image is built with BuildKit pinned by digest and without QEMU, whose installer ran privileged. The signature's identity, and how you check it, stay the same.
