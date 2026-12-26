@@ -168,9 +168,9 @@ jobs:
       - name: Docker Hub's images from Google's mirror of it (no pull limit)
         run: test/ci/registry-mirror.sh
       - name: No known flaw with a fix in it
-        # Before it's signed ("Sign the image"): an image that fails here never checks out. Signed in (a new package may
-        # still be private), its database from Google's mirror first (ghcr.io limits anonymous
-        # downloads), and what it said an annotation.
+        # Before it's signed ("Sign the image"): an image that fails here never checks out. Signed in (a
+        # new package may still be private), its database from Google's mirror first (ghcr.io limits
+        # anonymous downloads), and what it said an annotation.
         env:
           TRIVY_USERNAME: ${{ github.actor }}
           TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
