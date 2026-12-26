@@ -44,7 +44,7 @@ type gate struct {
 	dir     string
 	tcp     string
 	trusted string
-	admin   string
+	metrics *http.Client
 	log     *os.File
 	scopes  int
 	took    time.Duration
@@ -122,7 +122,11 @@ listeners:
 		return nil, "", err
 	}
 
-	return &gate{dir: dir, tcp: address, trusted: filepath.Join(dir, "trusted.sock"), admin: filepath.Join(dir, "admin.sock"), scopes: n}, path, nil
+	// One client for every reading: each connection holds one of the admin listener's
+	metrics := unixClient(filepath.Join(dir, "admin.sock"))
+	metrics.Timeout = 30 * time.Second
+
+	return &gate{dir: dir, tcp: address, trusted: filepath.Join(dir, "trusted.sock"), metrics: metrics, scopes: n}, path, nil
 }
 
 // writeScope writes a scope file.
@@ -274,10 +278,10 @@ func (g *gate) memory() (rss, peak int64) {
 }
 
 // heap is the gate's Go heap (go_memstats_heap_alloc_bytes), from its admin listener.
-func (g *gate) heap() int64 {
-	res, err := unixClient(g.admin).Get("http://admin/metrics")
+func (g *gate) heap() (int64, error) {
+	res, err := g.metrics.Get("http://admin/metrics")
 	if err != nil {
-		return 0
+		return 0, err
 	}
 
 	defer res.Body.Close()
@@ -285,13 +289,15 @@ func (g *gate) heap() int64 {
 	scanner := bufio.NewScanner(res.Body)
 	for scanner.Scan() {
 		if v, ok := strings.CutPrefix(scanner.Text(), "go_memstats_heap_alloc_bytes "); ok {
-			f, _ := strconv.ParseFloat(v, 64)
+			f, err := strconv.ParseFloat(v, 64)
+			// To its end, or the connection isn't used again
+			_, _ = io.Copy(io.Discard, res.Body)
 
-			return int64(f)
+			return int64(f), err
 		}
 	}
 
-	return 0
+	return 0, fmt.Errorf("no go_memstats_heap_alloc_bytes on /metrics (%s): %v", res.Status, scanner.Err())
 }
 
 // refusedByToken sends a request the scope may not make (GET /swarm: scope.endpoint-not-allowed),
