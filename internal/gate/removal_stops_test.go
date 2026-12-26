@@ -123,29 +123,52 @@ func TestARemovalStopsEightAtOnce(t *testing.T) {
 func TestAScopesContainersShareOneGrace(t *testing.T) {
 	d := startStops(t, 60)
 
-	// Each takes a second
-	d.stop = func(http.ResponseWriter, int, string) bool {
+	// The clock moves only here: 5 seconds once all eight stops that go on have come, so each eight are
+	// given the same
+	began := time.Now()
+	clock = func() time.Time {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 
-		d.ahead += time.Second
+		return began.Add(d.ahead)
+	}
+
+	eights := make([]chan struct{}, 8)
+	for i := range eights {
+		eights[i] = make(chan struct{})
+	}
+
+	d.stop = func(_ http.ResponseWriter, n int, _ string) bool {
+		if n > 60 {
+			return true
+		}
+
+		eight := eights[(n-1)/8]
+
+		if n%8 == 0 || n == 60 {
+			d.mu.Lock()
+			d.ahead += 5 * time.Second
+			d.mu.Unlock()
+
+			close(eight)
+		}
+
+		select {
+		case <-eight:
+		case <-time.After(10 * time.Second):
+			t.Errorf("the %dth stop waited 10 s for the rest of its eight", n)
+		}
 
 		return true
 	}
 
-	g, _, _ := removalGate(t, d.removalDocker, true, ag17Scopes(time.Now().Add(-time.Hour)))
+	g, _, _ := removalGate(t, d.removalDocker, true, ag17Scopes(began.Add(-time.Hour)))
 	waitPhase(t, g, "ag17", "removed")
 
-	if len(d.given) != 60 {
-		t.Fatalf("%d stops", len(d.given))
-	}
-
-	// Up to 7 others began, and moved the clock, between a stop's reckoning and its coming
-	for i, given := range d.given {
-		switch left := 30 - i; {
-		case left >= 19 && given != 10, left <= -1-8 && given != 0, given > 10, given > max(0, left+8), given < min(10, max(0, left-9)):
-			t.Errorf("the %dth was given %d s, with about %d left", i+1, given, left)
-		}
+	// 30, 25, 20, 15 and 10 seconds are left, and 10 the most one is given; then 5, and none
+	want := slices.Concat(slices.Repeat([]int{10}, 40), slices.Repeat([]int{5}, 8), slices.Repeat([]int{0}, 12))
+	if !slices.Equal(d.given, want) {
+		t.Errorf("given %v, not %v", d.given, want)
 	}
 }
 

@@ -26,7 +26,7 @@ The image, `ghcr.io/yorvolabs/yorvogate`, for x86_64 and arm64: the static binar
 ```yaml
 services:
   yorvogate:
-    image: ghcr.io/yorvolabs/yorvogate:0.5.2   # better: by its digest, from the release notes
+    image: ghcr.io/yorvolabs/yorvogate:0.5.3   # better: by its digest, from the release notes
     group_add: ["${DOCKER_GID}", "2000", "2001"]  # Docker's socket's group (stat -c %g /var/run/docker.sock), and its sockets' groups
     read_only: true
     cap_drop: [ALL]
@@ -49,7 +49,7 @@ Or a binary from the [releases](https://github.com/yorvolabs/yorvogate/releases)
 **Check what you install.** Each release is signed by this repository's release workflow, for its own tag (Sigstore, keyless). Check the signature names the version you install: a signature of another release (an older one, with its known flaws) doesn't check out.
 
 ```bash
-version=0.5.2
+version=0.5.3
 cosign verify ghcr.io/yorvolabs/yorvogate:$version \
   --certificate-identity "https://github.com/yorvolabs/yorvogate/.github/workflows/release.yaml@refs/tags/v$version" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com

@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -127,9 +126,14 @@ func memory(o options, d *http.Client, loaded time.Duration) (*Memory, error) {
 	}
 
 	idle, _ := g.memory()
-	idleHeap := g.heap()
 
-	var peakHeap atomic.Int64
+	idleHeap, err := g.heap()
+	if err != nil {
+		return nil, err
+	}
+
+	// The sampler's, until it has ended
+	peakHeap, unread := idleHeap, error(nil)
 
 	sampling := make(chan struct{})
 
@@ -137,9 +141,14 @@ func memory(o options, d *http.Client, loaded time.Duration) (*Memory, error) {
 
 	sampler.Go(func() {
 		for {
-			if h := g.heap(); h > peakHeap.Load() {
-				peakHeap.Store(h)
+			h, err := g.heap()
+			if err != nil {
+				unread = err
+
+				return
 			}
+
+			peakHeap = max(peakHeap, h)
 
 			select {
 			case <-sampling:
@@ -186,12 +195,17 @@ func memory(o options, d *http.Client, loaded time.Duration) (*Memory, error) {
 		return nil, first
 	}
 
+	// A peak of part of the run would look like a lower one
+	if unread != nil {
+		return nil, fmt.Errorf("the heap wasn't sampled to the end: %w", unread)
+	}
+
 	_, peak := g.memory()
 
 	return &Memory{
 		HostImages: hostImages, Scopes: imagesScopes, PerScope: imagesPerScope, Concurrent: concurrent, Rounds: rounds,
 		LoadSeconds: loaded.Seconds(),
-		IdleRSS:     mib(idle), PeakRSS: mib(peak), IdleHeap: mib(idleHeap), PeakHeap: mib(peakHeap.Load()),
+		IdleRSS:     mib(idle), PeakRSS: mib(peak), IdleHeap: mib(idleHeap), PeakHeap: mib(peakHeap),
 		List: stats(took),
 	}, nil
 }

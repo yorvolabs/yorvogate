@@ -58,7 +58,8 @@ jobs:
   fuzz:
     name: Fuzzing
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    # Its targets run one after another: at 10 minutes each, room for eleven (there are seven)
+    timeout-minutes: 120
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -106,7 +107,7 @@ jobs:
       - name: The copy is the file at its commit
         run: |
           . test/conformance/quire/SOURCE
-          curl -fsSL "https://raw.githubusercontent.com/${repository#https://github.com/}/$commit/$path" -o /tmp/quire.yaml
+          curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/${repository#https://github.com/}/$commit/$path" -o /tmp/quire.yaml
           diff -u /tmp/quire.yaml test/conformance/quire/yorvogate.yaml
       # Nightly, the copy is also the file Quire Server runs now: a change on its main means the pin
       # (and the policy quire.sh tests) is behind what Quire deploys.
@@ -114,7 +115,7 @@ jobs:
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
           . test/conformance/quire/SOURCE
-          curl -fsSL "https://raw.githubusercontent.com/${repository#https://github.com/}/main/$path" -o /tmp/quire-main.yaml
+          curl -fsSL --retry 5 --retry-all-errors "https://raw.githubusercontent.com/${repository#https://github.com/}/main/$path" -o /tmp/quire-main.yaml
           diff -u test/conformance/quire/yorvogate.yaml /tmp/quire-main.yaml || { echo "::error::Quire Server's $path changed on main since $commit: copy it to test/conformance/quire and move the pin"; exit 1; }
 
   dist:
@@ -255,7 +256,7 @@ jobs:
       - name: Each package's tests kill at least 90% of their mutants
         run: docker compose -f compose.dev.yaml run --rm go make mutation PACKAGES=./${{ matrix.package }}
 
-  # The gate's 1200 mutants, in the jobs test/ci/gate-mutation.txt lists by file, each well within 90
+  # The gate's 1600 mutants, in the jobs test/ci/gate-mutation.txt lists by file, each well within 90
   # minutes
   gate-mutation-jobs:
     name: The gate's mutation jobs
