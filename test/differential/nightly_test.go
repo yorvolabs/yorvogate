@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -93,16 +94,33 @@ func TestAgainstARealDocker(t *testing.T) {
 	w.arm()
 	w.aimed(t)
 
+	// Logged at once: with a Docker that has stalled, the run may not get past the attacks
+	dumped := false
+	unanswered := func() {
+		if dumped {
+			return
+		}
+
+		dumped = true
+		goroutines := make([]byte, 4<<20)
+		t.Logf("every goroutine when the first attack went unanswered (the gate runs in this process):\n%s", goroutines[:runtime.Stack(goroutines, true)])
+	}
+
+	notRefused := 0
+
 	for _, a := range attacks {
 		for _, v := range append([]variant{{"plain", "as written", a.req(t)}}, variants(a.req(t), f.url(), true)...) {
 			want := recorder.send(v.req).status
-			status, message := sendTo(front, w.real(v.req), 3*time.Second)
+			began := time.Now()
+			status, message, _ := exchange(front, w.real(v.req), 3*time.Second, unanswered)
 
 			// The answer to a HEAD has no body, so no words: its status alone says who refused it, as
 			// Docker answers the same request with 200 (aimed)
 			switch refused := strings.HasPrefix(message, "yorvogate: ") || v.req.method == "HEAD" && status >= 400; {
 			case !refused:
 				t.Errorf("attack %s, %s, %s (%s): not refused by the gate: %d %s", a.endpoint, a.name, v.class, v.name, status, message)
+				w.made(began, notRefused < 10)
+				notRefused++
 				w.restore()
 			case status != want:
 				t.Errorf("attack %s, %s, %s (%s): refused with %d %s; in front of the recorder with %d", a.endpoint, a.name, v.class, v.name, status, message, want)
@@ -299,7 +317,7 @@ func (w *world) api(method, path, body string) (int, string) {
 		r.body = []byte(body)
 	}
 
-	status, _, body := exchange("unix:"+w.socket, r, 2*time.Minute)
+	status, _, body := exchange("unix:"+w.socket, r, 2*time.Minute, nil)
 
 	return status, body
 }
@@ -657,14 +675,42 @@ func (w *world) check(endpoint string, v variant, status int) {
 	}
 }
 
+// made reports what an attack the gate didn't refuse left in Docker, before restore removes it: at
+// once, and (if again) 10 seconds later, as Docker may still be serving it once its client has gone.
+// It logs every container and Docker's events since then too: forbidden knows only fixed names.
+func (w *world) made(since time.Time, again bool) {
+	w.t.Helper()
+
+	if left := w.forbidden(); len(left) > 0 {
+		w.t.Errorf("it left behind, at once: %v", left)
+	}
+
+	if !again {
+		return
+	}
+
+	time.Sleep(10 * time.Second)
+
+	if left := w.forbidden(); len(left) > 0 {
+		w.t.Errorf("it left behind, 10 seconds later: %v", left)
+	}
+
+	status, containers := w.api("GET", "/v1.56/containers/json?all=1", "")
+	w.t.Logf("containers: %d %s", status, containers)
+
+	status, events := w.api("GET", fmt.Sprintf("/v1.56/events?since=%d&until=%d", since.Unix(), time.Now().Unix()), "")
+	w.t.Logf("Docker's events since: %d %s", status, events)
+}
+
 // forbidden is what an attack would have made, if any is there.
 func (w *world) forbidden() []string {
 	var left []string
 
 	for _, path := range []string{"/containers/jane-x/json", "/containers/blog-x/json", "/networks/blog_new", "/volumes/blog_new",
 		"/images/quire-sites/blog/app:2/json", "/images/quire-sites/blog/x:1/json", "/images/postgres:18/json"} {
-		if status, _ := w.api("GET", "/v1.56"+path, ""); status == http.StatusOK {
-			left = append(left, path)
+		// Anything but "not found" is reported: a Docker that didn't answer doesn't say it isn't there
+		if status, _ := w.api("GET", "/v1.56"+path, ""); status != http.StatusNotFound {
+			left = append(left, fmt.Sprintf("%s (%d)", path, status))
 		}
 	}
 
@@ -674,15 +720,17 @@ func (w *world) forbidden() []string {
 }
 
 // sendTo writes a request to an address (host:port, or unix:path) and reads the answer's status and
-// message. A request that's still being served when the time is up (a stream, a wait) is 0, "".
+// message. A request that's still being served when the time is up (a stream, a wait) is 0, and why
+// there's no answer.
 func sendTo(address string, r request, timeout time.Duration) (int, string) {
-	status, message, _ := exchange(address, r, timeout)
+	status, message, _ := exchange(address, r, timeout, nil)
 
 	return status, message
 }
 
-// exchange is sendTo with the answer's body too.
-func exchange(address string, r request, timeout time.Duration) (int, string, string) {
+// exchange is sendTo with the answer's body too. unanswered (nil: nothing) is called when no answer
+// comes, before the connection is closed: what serves it is still where it was.
+func exchange(address string, r request, timeout time.Duration, unanswered func()) (int, string, string) {
 	network := "tcp"
 	if path, ok := strings.CutPrefix(address, "unix:"); ok {
 		network, address = "unix", path
@@ -694,7 +742,8 @@ func exchange(address string, r request, timeout time.Duration) (int, string, st
 	}
 	defer conn.Close()
 
-	_ = conn.SetDeadline(time.Now().Add(timeout))
+	began := time.Now()
+	_ = conn.SetDeadline(began.Add(timeout))
 
 	if _, err := conn.Write(r.wire()); err != nil {
 		return -1, err.Error(), ""
@@ -706,7 +755,13 @@ func exchange(address string, r request, timeout time.Duration) (int, string, st
 
 	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	if err != nil {
-		return 0, "", ""
+		after := time.Since(began).Round(time.Millisecond)
+
+		if unanswered != nil {
+			unanswered()
+		}
+
+		return 0, fmt.Sprintf("no answer after %v: %v", after, err), ""
 	}
 	defer res.Body.Close()
 
