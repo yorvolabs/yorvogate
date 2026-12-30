@@ -4,9 +4,9 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
-## [0.5.4-rc.1] - 2026-12-30
+## [0.5.4] - 2026-12-30
 
-A release candidate of 0.5.4, to try it on real hosts before 0.5.4. It isn't for production. It refuses two kinds of request that 0.5.3 took (below). Before you update: if a scope's networks name their subnet and its file has no `subnets`, add them there. Nothing else in the configuration, the scope files or the state file changes.
+Update from 0.5.3. It refuses two kinds of request that 0.5.3 took (below). Before you update: if a scope's networks name their subnet and its file has no `subnets`, add them there. Nothing else in the configuration, the scope files or the state file changes. Its notes include those of 0.5.4-rc.1, which it replaces.
 
 ### Breaking (security)
 
@@ -300,8 +300,8 @@ The first release.
 - **Every decision logged** as JSON; every refusal a Docker-style error that says why.
 - **Releases:** an image for x86_64 and arm64 (static, on distroless, as a user without privileges), with its SBOM and build provenance; reproducible binaries with signed checksums. The image of this release isn't signed: image signatures start with 0.2.0.
 
-[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v0.5.4-rc.1...HEAD
-[0.5.4-rc.1]: https://github.com/yorvolabs/yorvogate/compare/v0.5.3...v0.5.4-rc.1
+[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v0.5.4...HEAD
+[0.5.4]: https://github.com/yorvolabs/yorvogate/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/yorvolabs/yorvogate/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/yorvolabs/yorvogate/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/yorvolabs/yorvogate/compare/v0.5.0...v0.5.1
