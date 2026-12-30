@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -17,6 +19,55 @@ func composeNetwork() map[string]any {
 		"Driver": "bridge",
 		"Labels": map[string]any{"com.docker.compose.project": "jane", "com.docker.compose.network": "default"},
 		"IPAM":   map[string]any{"Config": []any{map[string]any{"Subnet": "10.213.0.32/27"}}},
+	}
+}
+
+// A scope whose file has no subnets names no addresses for its networks: Docker picks them.
+func TestNetworksWithoutSubnetsNameNoAddresses(t *testing.T) {
+	d := startDocker(t)
+	_, g, _ := limitedGate(t, d, "", 10)
+	server := httptest.NewServer(g)
+	t.Cleanup(server.Close)
+
+	network := func(ipam any) string {
+		return encode(map[string]any{"Name": "jane-net", "Labels": map[string]any{"com.docker.compose.project": "jane"}, "IPAM": ipam})
+	}
+
+	for name, ipam := range map[string]any{
+		"no IPAM":         nil,
+		"no config":       map[string]any{"Driver": "default", "Config": []any{}},
+		"an empty config": map[string]any{"Config": []any{map[string]any{}}},
+	} {
+		if status, answer := send(t, server, "POST", "/v1.56/networks/create", network(ipam), asJane); status != http.StatusOK {
+			t.Errorf("%s: %d %s", name, status, answer)
+		}
+	}
+
+	before := d.count()
+
+	for field, value := range map[string]any{
+		"Subnet":             "10.99.0.0/24",
+		"IPRange":            "10.99.0.0/28",
+		"Gateway":            "10.99.0.1",
+		"AuxiliaryAddresses": map[string]any{"x": "10.99.0.5"},
+	} {
+		// The second config is checked as the first is
+		for i, configs := range [][]any{{map[string]any{field: value}}, {map[string]any{}, map[string]any{field: value}}} {
+			status, answer := send(t, server, "POST", "/v1.56/networks/create", network(map[string]any{"Config": configs}), asJane)
+			if status != http.StatusForbidden || !strings.Contains(message(t, answer), field+" isn't allowed: scope jane has no subnets of its own") || !strings.Contains(answer, fmt.Sprintf(`"IPAM.Config[%d].%s"`, i, field)) {
+				t.Errorf("%s: %d %s", field, status, answer)
+			}
+		}
+	}
+
+	for _, subnet := range []string{"0.0.0.0/0", "64.0.0.0/2", "0.0.0.0/24", "fd00:99::/64"} {
+		if status, answer := send(t, server, "POST", "/v1.56/networks/create", network(map[string]any{"Config": []any{map[string]any{"Subnet": subnet}}}), asJane); status != http.StatusForbidden {
+			t.Errorf("%s: %d %s", subnet, status, answer)
+		}
+	}
+
+	if d.count() != before {
+		t.Errorf("%d networks reached Docker", d.count()-before)
 	}
 }
 

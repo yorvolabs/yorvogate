@@ -187,7 +187,7 @@ Which registries the daemon may reach for a scope, and which platforms a scope m
 | Containers: update | New limits, checked as at create |
 | Containers, networks, volumes: list | Only its own: its owner label is added to the request's filters, and what another scope's owner label also marks is left out of Docker's answer (after Docker applied a `limit`, so a list may have fewer). Only the [filters listed below](#filters) |
 | Exec: create, start, resize, inspect | In its own containers only (as above), never privileged |
-| Networks: create | A bridge of its own: its name and owner label, no driver options, the default IPAM, inside its `subnets` when it has some |
+| Networks: create | A bridge of its own: its name and owner label, no driver options, the default IPAM, inside its `subnets` when it has some, or else with no address named (`Subnet`, `IPRange`, `Gateway`, `AuxiliaryAddresses`): Docker picks them |
 | Networks: inspect, connect, disconnect | Its own, and the shared networks its scope names (with only its aliases and addresses there); an inspection lists only its own containers, and has only the fields that describe the network itself: not how many of its addresses are in use (`Status`), nor the swarm's `Services` and `Peers`, nor any field a newer Docker adds |
 | Networks: delete; volumes: inspect, delete | Its own |
 | Containers, networks, volumes: prune | Only its own: its owner label is added to the filters, and what another scope's owner label also marks is left alone ([an object two scopes' labels mark](#an-object-two-scopes-labels-mark)) |
@@ -307,7 +307,7 @@ One case is left to the orchestrator: if tenant `jane` has a Compose service nam
 - `egress` (optional): `none` keeps its containers and builders on internal networks only. An empty one is refused. See [egress](#egress). The listener's `containers.egress: none` does the same for every scope.
 - `expires` (optional): when the scope ends, in RFC 3339 with its zone (`2026-12-03T14:00:00Z`). An empty one is refused, here and in `tokens`. See [expiring a scope](#expiring-a-scope).
 - `on_expiry` (optional, only with `expires`): what happens then. `refuse` (the default), or `remove` where the listener allows it. See [removal at expiry](#removal-at-expiry).
-- `subnets` (optional): where its networks' addresses must be, in CIDR form: each network it creates names its subnet, inside one of these (otherwise Docker picks from its own pools).
+- `subnets` (optional): where its networks' addresses must be, in CIDR form: each network it creates names its subnet, inside one of these. Without `subnets`, its networks name no addresses, and Docker picks from its own pools: a request that names a subnet, an address range, a gateway or an auxiliary address is refused (`policy.network`). List only ranges nothing else uses, on the host or on the networks it reaches: Docker routes the host's own traffic for a network's subnet to that network.
 - `builders` (optional): its BuildKit builders, by exact name (no wildcard), each one scope's only, and outside every scope's prefixes (`buildkit-jane`, not `jane-buildkit`): a name a prefix covers is a container's of that scope, and the file is refused. See [builders](#builders). 0.1's `containers` key is refused: a container a scope "used" was fully its own, privileged or not.
 
 ### An object two scopes' labels mark

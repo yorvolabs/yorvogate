@@ -10,7 +10,7 @@ import (
 )
 
 // createNetwork checks a network a scope creates: a bridge of its own, with its name and label, and
-// within its subnets when it has some.
+// within its subnets when it has some, or else where Docker puts it.
 func (s *scoped) createNetwork(body []byte) ([]byte, error) {
 	var req network.CreateRequest
 	if err := decode(body, &req); err != nil {
@@ -68,13 +68,23 @@ func (s *scoped) createNetwork(body []byte) ([]byte, error) {
 			add(CodeFieldNotAllowed, at(inBody, base+f), allowUnset(), "IPAM.Config.%s isn't allowed", f)
 		}
 
-		if !c.Subnet.IsValid() && s.scope.HasSubnets() {
+		// Docker routes the host's own traffic to a network's subnet, whatever was there: a scope
+		// names one only where its file says it may.
+		if !s.scope.HasSubnets() {
+			for _, f := range addressesNamed(c) {
+				add(CodeNetwork, at(inBody, base+f), allowUnset(), "%s isn't allowed: scope %s has no subnets of its own (its file's subnets), so Docker picks its networks' addresses", f, s.scope.Name)
+			}
+
+			continue
+		}
+
+		if !c.Subnet.IsValid() {
 			add(CodeNetwork, at(inBody, base+"Subnet"), allowUnder(s.scope.Subnets), "each IPAM config names its subnet")
 
 			continue
 		}
 
-		if c.Subnet.IsValid() && !s.scope.Contains(c.Subnet) {
+		if !s.scope.Contains(c.Subnet) {
 			add(CodeNetwork, at(inBody, base+"Subnet"), allowUnder(s.scope.Subnets), "the subnet %s isn't inside the scope's", c.Subnet)
 		}
 	}
@@ -84,6 +94,30 @@ func (s *scoped) createNetwork(body []byte) ([]byte, error) {
 	}
 
 	return encodeJSON(req)
+}
+
+// addressesNamed lists the fields of a network's IPAM config that name addresses, by the names
+// Docker's API uses for them.
+func addressesNamed(c network.IPAMConfig) []string {
+	var named []string
+
+	if c.Subnet.IsValid() {
+		named = append(named, "Subnet")
+	}
+
+	if c.IPRange.IsValid() {
+		named = append(named, "IPRange")
+	}
+
+	if c.Gateway.IsValid() {
+		named = append(named, "Gateway")
+	}
+
+	if len(c.AuxAddress) > 0 {
+		named = append(named, "AuxiliaryAddresses")
+	}
+
+	return named
 }
 
 // ownNetwork checks that the network the path names is the scope's own (not a shared one it joins).

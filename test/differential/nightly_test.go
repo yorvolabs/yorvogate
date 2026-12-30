@@ -136,9 +136,16 @@ func TestAgainstARealDocker(t *testing.T) {
 	// address outside the network's subnet. A Docker that stopped refusing it would make it the
 	// gate's to check.
 	for field, value := range map[string]string{"Gateway": `"10.98.0.1"`, "IPRange": `"10.98.0.0/28"`, "AuxiliaryAddresses": `{"x":"10.98.0.5"}`} {
-		body := `{"Name":"jane_new","Labels":{"com.docker.compose.project":"jane","` + worldLabel + `":"1"},"IPAM":{"Config":[{"Subnet":"10.99.0.0/24","` + field + `":` + value + `}]}}`
+		body := `{"Name":"ranged_new","Labels":{"com.docker.compose.project":"ranged","` + worldLabel + `":"1"},"IPAM":{"Config":[{"Subnet":"10.99.0.0/24","` + field + `":` + value + `}]}}`
 
-		status, message := sendTo(front, w.real(asJane("POST", "/v1.56/networks/create", "application/json", []byte(body))), 3*time.Second)
+		req := asJane("POST", "/v1.56/networks/create", "application/json", []byte(body))
+		for i := range req.header {
+			if req.header[i][0] == "X-YorvoGate-Scope" {
+				req.header[i][1] = "ranged"
+			}
+		}
+
+		status, message := sendTo(front, w.real(req), 3*time.Second)
 		if strings.HasPrefix(message, "yorvogate: ") || status/100 != 4 || !strings.Contains(message, "parent subnet 10.99.0.0/24 doesn't contain") {
 			t.Errorf("IPAM %s outside the subnet: %d %s; want the gate to forward it, and Docker to refuse it (its parent subnet doesn't contain it)", field, status, message)
 			w.restore()
@@ -331,7 +338,7 @@ func (w *world) restore() {
 		w.api("DELETE", "/v1.56"+gone, "")
 	}
 
-	for _, gone := range []string{"/networks/jane_new", "/networks/blog_new", "/volumes/jane_new?force=1", "/volumes/blog_new?force=1",
+	for _, gone := range []string{"/networks/jane_new", "/networks/blog_new", "/networks/ranged_new", "/volumes/jane_new?force=1", "/volumes/blog_new?force=1",
 		"/images/quire-sites/jane/app:2?force=1", "/images/quire-sites/blog/app:2?force=1", "/images/quire-sites/blog/x:1?force=1", "/images/postgres:18?force=1"} {
 		w.api("DELETE", "/v1.56"+gone, "")
 	}

@@ -77,6 +77,13 @@ func startGate(t testing.TB, upstream string) (string, *scope.Registry) {
 		}
 	}
 
+	// Beside 1.0's own: a scope with subnets, which may name its networks' addresses inside them
+	ranged := strings.Replace(`{"version": 1, "token_sha256": "{sum}", "owner": {"label": "com.docker.compose.project", "value": "ranged"},
+		"prefixes": ["ranged_"], "subnets": ["10.99.0.0/24"]}`, "{sum}", hex.EncodeToString(sum[:]), 1)
+	if err := os.WriteFile(filepath.Join(scopes, "ranged.json"), []byte(ranged), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	// A Docker with neither AppArmor nor SELinux (Docker Desktop's VM) is accepted only when said:
 	// a test's setting, never a host's (as the conformance suite's without_lsm)
 	daemon := ""
