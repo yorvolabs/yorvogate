@@ -48,7 +48,7 @@ YorvoGate's own user must be in the group to give it its sockets (in its contain
 }
 ```
 
-- **Its objects** are the ones with its owner label. The label is Compose's project label, so `docker compose -p ana` works as it is: Compose names and labels everything for the project. Other scopes' (and the host's) containers, networks and volumes don't exist for it.
+- **Its objects** are the ones with its owner label. The label is Compose's project label, so `docker compose -p ana` works as it is: Compose names and labels everything for the project. Start it with `up -d`: without `-d`, Compose reads Docker's events, which [a scope doesn't get](configuration.md#what-a-scope-may-do), and ends with an error. Other scopes' (and the host's) containers, networks and volumes don't exist for it.
 - **What it creates** must carry the label, and its names must start with `ana-` or `ana_`. With the plain CLI, that's `--label com.docker.compose.project=ana --name ana-…`. Docker's default bridge is refused (every container on it can reach every other), so containers join a network of its own, or `none`. Put this in the agent's instructions; a refusal says what was missing:
 
   ```bash
@@ -102,6 +102,22 @@ listeners:
     mode: scoped
     scopes: /etc/yorvogate/agent-ana          # only ana.json in it
 ```
+
+YorvoGate doesn't start while a listener's `scope_sockets` folder is missing, for its other clients neither, and `/run` is emptied at every boot. So have systemd make each agent's folder, and put YorvoGate's user in each agent's group. As the [install guide](installation.md) sets YorvoGate up:
+
+- **The image:** one more line per agent in `/etc/tmpfiles.d/yorvogate.conf`, then `sudo systemd-tmpfiles --create /etc/tmpfiles.d/yorvogate.conf`:
+
+  ```
+  d /run/yorvogate/agent-ana 0755 65532 65532 -
+  ```
+
+  The container doesn't know the host's group names, so give the group's number (`getent group agent-ana`) in `socket_group` and in the Compose file's `group_add`. Then `sudo docker compose up -d --force-recreate`.
+- **The binary:** in its service, then `sudo systemctl daemon-reload` and `sudo systemctl restart yorvogate`:
+
+  ```ini
+  SupplementaryGroups=docker yorvogate-clients agent-ana
+  RuntimeDirectory=yorvogate yorvogate/agent-ana
+  ```
 
 Then, as ana's user:
 

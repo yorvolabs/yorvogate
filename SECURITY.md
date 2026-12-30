@@ -45,7 +45,7 @@ Until 1.0, security fixes go into the latest release only: update to it. From 1.
 
 A security fix never requires a change to your configuration or scope files: every 1.x reads 1.0's ([compatibility](docs/compatibility.md)). A fix may refuse a request that an earlier release allowed, in a patch release too, when the request reaches beyond its scope. Its notes say so, in a `Breaking (security)` entry with the reason code.
 
-Releases are signed: check the signature names the version you install (see "Installing" in the [README](README.md)).
+Releases are signed: check the signature names the version you install (see the [install guide](docs/installation.md#1-check-the-signature)).
 
 ## Scope
 

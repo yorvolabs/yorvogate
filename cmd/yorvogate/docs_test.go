@@ -22,7 +22,7 @@ import (
 )
 
 // The documents whose examples must be what YorvoGate accepts
-var documents = []string{"../../README.md", "../../docs/configuration.md", "../../docs/threat-model.md", "../../docs/agents.md"}
+var documents = []string{"../../README.md", "../../docs/installation.md", "../../docs/configuration.md", "../../docs/threat-model.md", "../../docs/agents.md"}
 
 var fence = regexp.MustCompile("(?ms)^```(yaml|json)\n(.*?)^```")
 
