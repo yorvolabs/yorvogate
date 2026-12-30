@@ -287,7 +287,7 @@ func (b *bounded) Read(p []byte) (int, error) {
 // whichever its image store: a Docker archive's manifest.json (RepoTags) and repositories (the
 // classic store's legacy format, until Docker 28), an OCI archive's index.json (the containerd
 // store). Every name any of them would give is checked, so the store Docker has doesn't matter. Docker loads plain, gzip and bzip2 archives (and xz and zstd, which are refused
-// here: YorvoGate can't read them).
+// here: YorvoGate can't read them). Only what Docker reads as the same format, to its end, is taken.
 //
 // It also reads every plain file, hashing it (contents), so the caller can check the archive holds
 // everything it refers to.
@@ -307,7 +307,7 @@ func archiveNames(r io.Reader, bounds archiveBounds) ([]string, *contents, error
 		archive = gz
 	case bytes.HasPrefix(magic, []byte("BZh")):
 		archive = bzip2.NewReader(buffered)
-	case bytes.HasPrefix(magic, []byte{0xfd, '7', 'z', 'X', 'Z', 0x00}), bytes.HasPrefix(magic, []byte{0x28, 0xb5, 0x2f, 0xfd}):
+	case bytes.HasPrefix(magic, []byte{0xfd, '7', 'z', 'X', 'Z', 0x00}), isZstd(magic):
 		return nil, nil, errors.New("xz and zstd archives aren't allowed (send it plain, or gzip)")
 	}
 
@@ -315,7 +315,12 @@ func archiveNames(r io.Reader, bounds archiveBounds) ([]string, *contents, error
 		archive = &bounded{r: archive, bounds: bounds}
 	}
 
-	reader := tar.NewReader(archive)
+	plain := bufio.NewReader(archive)
+	if err := startsAsTar(plain); err != nil {
+		return nil, nil, err
+	}
+
+	reader := tar.NewReader(plain)
 	entries := 0
 	held := newContents()
 	paths := map[string]bool{}
@@ -328,12 +333,7 @@ func archiveNames(r io.Reader, bounds archiveBounds) ([]string, *contents, error
 		}
 
 		if err != nil {
-			var bound *boundError
-			if errors.As(err, &bound) {
-				return nil, nil, bound
-			}
-
-			return nil, nil, fmt.Errorf("not an image archive: %w", err)
+			return nil, nil, notArchive(err)
 		}
 
 		// Before its entry is kept: the maps of what the archive holds grow by one per entry.
@@ -404,7 +404,78 @@ func archiveNames(r io.Reader, bounds archiveBounds) ([]string, *contents, error
 		names = append(names, found...)
 	}
 
+	if err := endsAsTar(plain); err != nil {
+		return nil, nil, err
+	}
+
 	return names, held, nil
+}
+
+// isZstd tells whether an archive starts as Docker recognizes zstd: with a frame, or a skippable one
+// (0x184D2A50 to 0x184D2A5F, little-endian; RFC 8878, section 3).
+func isZstd(magic []byte) bool {
+	return bytes.HasPrefix(magic, []byte{0x28, 0xb5, 0x2f, 0xfd}) ||
+		len(magic) >= 4 && magic[0]&0xf0 == 0x50 && bytes.Equal(magic[1:4], []byte{0x2a, 0x4d, 0x18})
+}
+
+// startsAsTar checks that what will be read as a tar can't be anything else to Docker, which tells
+// an archive's format by its first bytes: a tar header (its magic), whose name, those first bytes,
+// starts with printable characters only. The compressed formats' magics have others (bzip2's hasn't,
+// and is read as bzip2 before). That holds for the outer stream only; inside gzip, a first entry name
+// starting "BZh" is read as a tar and accepted, which is safe because Docker decompresses once.
+func startsAsTar(r *bufio.Reader) error {
+	header, err := r.Peek(tarBlock)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return notArchive(err)
+	}
+
+	if len(header) < tarBlock || !bytes.Equal(header[257:262], []byte("ustar")) {
+		return errors.New("not an image archive: it isn't a tar (plain, gzip or bzip2)")
+	}
+
+	for _, c := range header[:formatBytes] {
+		if c != 0 && (c < ' ' || c > '~') {
+			return errors.New("not an image archive: its first entry's name doesn't start with printable characters")
+		}
+	}
+
+	return nil
+}
+
+// A tar's header block, and how many of an archive's first bytes Docker tells its format by.
+const (
+	tarBlock    = 512
+	formatBytes = 10
+)
+
+// endsAsTar checks that nothing but padding follows a tar's end: this check wouldn't have read it.
+func endsAsTar(r io.Reader) error {
+	buf := make([]byte, 32<<10)
+
+	for {
+		n, err := r.Read(buf)
+		if len(bytes.Trim(buf[:n], "\x00")) > 0 {
+			return errors.New("the archive holds data after its end")
+		}
+
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+
+		if err != nil {
+			return notArchive(err)
+		}
+	}
+}
+
+// notArchive is why an archive couldn't be read: the bound it passed, or that it isn't one.
+func notArchive(err error) error {
+	var bound *boundError
+	if errors.As(err, &bound) {
+		return bound
+	}
+
+	return fmt.Errorf("not an image archive: %w", err)
 }
 
 func namesIn(file string, content []byte) ([]string, error) {

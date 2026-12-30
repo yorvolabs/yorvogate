@@ -4,6 +4,10 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Breaking (security)
+
+- `image.load` takes only an archive that is certainly a tar, plain or compressed with gzip or bzip2, to its last byte (`load.invalid`). It refuses one whose first entry's name doesn't start with printable characters, one in a tar format older than POSIX's (`tar --format=v7`), one with no entries, and one with data after its end. What `docker save` and BuildKit write is taken as before. This does not undo an earlier load: a name a past `image.load` already gave on the host stays. With untrusted scopes, check (or pull again) any image names outside the scopes' own namespaces.
+
 ## [0.5.3] - 2026-12-18
 
 Update from 0.5.2. No configuration, scope-file or state-file change is needed, but two kinds of request a scope could send to 0.5.2 are refused (below). Its notes include those of 0.5.3-rc.1, which it replaces.

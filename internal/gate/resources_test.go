@@ -440,7 +440,8 @@ func TestEdgesOfImagesAndArchives(t *testing.T) {
 	}
 
 	// An archive exactly at the limit is read; a byte over isn't.
-	exact := bytes.Repeat([]byte{0}, 1<<20)
+	exact := ociArchive(t, "quire-sites/jane/app:1")
+	exact = append(exact, make([]byte, 1<<20-len(exact))...)
 	if status, answer := send(t, server, "POST", "/v1.56/images/load", string(exact), asJane); status != 200 {
 		t.Errorf("at the limit: %d %s", status, answer)
 	}
