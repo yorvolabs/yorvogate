@@ -4,9 +4,14 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [0.5.4-rc.1] - 2026-12-30
+
+A release candidate of 0.5.4, to try it on real hosts before 0.5.4. It isn't for production. It refuses two kinds of request that 0.5.3 took (below). Before you update: if a scope's networks name their subnet and its file has no `subnets`, add them there. Nothing else in the configuration, the scope files or the state file changes.
+
 ### Breaking (security)
 
 - `image.load` takes only an archive that is certainly a tar, plain or compressed with gzip or bzip2, to its last byte (`load.invalid`). It refuses one whose first entry's name doesn't start with printable characters, one in a tar format older than POSIX's (`tar --format=v7`), one with no entries, and one with data after its end. What `docker save` and BuildKit write is taken as before. This does not undo an earlier load: a name a past `image.load` already gave on the host stays. With untrusted scopes, check (or pull again) any image names outside the scopes' own namespaces.
+- A scope whose file has no `subnets` can't name its networks' addresses: a network create with a subnet, an address range, a gateway or an auxiliary address is refused (`policy.network`), and Docker picks from its own pools. If a scope's networks name a subnet (`docker network create --subnet`, or `ipam` in a Compose file), list the ranges it may use in its file's `subnets`. Each network it creates then names a subnet inside them. This does not change a network already created: one made earlier on a named subnet keeps its bridge and its host route. List your scopes' networks and remove those whose subnet you didn't assign.
 
 ## [0.5.3] - 2026-12-18
 
@@ -295,7 +300,8 @@ The first release.
 - **Every decision logged** as JSON; every refusal a Docker-style error that says why.
 - **Releases:** an image for x86_64 and arm64 (static, on distroless, as a user without privileges), with its SBOM and build provenance; reproducible binaries with signed checksums. The image of this release isn't signed: image signatures start with 0.2.0.
 
-[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v0.5.4-rc.1...HEAD
+[0.5.4-rc.1]: https://github.com/yorvolabs/yorvogate/compare/v0.5.3...v0.5.4-rc.1
 [0.5.3]: https://github.com/yorvolabs/yorvogate/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/yorvolabs/yorvogate/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/yorvolabs/yorvogate/compare/v0.5.0...v0.5.1
