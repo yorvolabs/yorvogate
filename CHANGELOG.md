@@ -6,7 +6,7 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ### Added
 
-- An [install guide](https://github.com/yorvolabs/yorvogate/blob/main/docs/installation.md): from the signature to a client that works, with one request that's allowed and one that's refused, for the image and for the binary as a systemd service. It has systemd make the sockets' folder at each boot, since `/run` is emptied then.
+- An [install guide](https://github.com/yorvolabs/yorvogate/blob/main/docs/installation.md): from the signature to a client that works, with one request that's allowed and one that's refused, for the image and for the binary as a systemd service. It has systemd make the sockets' folder at each boot, since `/run` is emptied then. [An AI agent's Docker socket](https://github.com/yorvolabs/yorvogate/blob/main/docs/agents.md#an-agent-on-the-host) shows the same for each agent's folder.
 
 ## [1.0.0-rc.2] - 2026-12-25
 

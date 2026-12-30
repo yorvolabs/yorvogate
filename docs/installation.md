@@ -84,7 +84,7 @@ A scope is what one client may reach. `/etc/yorvogate/scopes/jane.json`:
 }
 ```
 
-What `jane` creates must carry that label and have a name that starts with one of those prefixes. Compose does both by itself for a project named `jane`.
+What `jane` creates must carry that label and have a name that starts with one of those prefixes. Compose does both by itself for a project named `jane`. Start its projects with `docker compose up -d`: without `-d`, Compose 5.8.1 fails, because YorvoGate refuses how it asks for Docker's events (`the header Accept is given more than once`).
 
 Both files must be readable by YorvoGate's user, and writable only by root:
 
@@ -166,7 +166,7 @@ docker run --rm --name jane-hello --label com.docker.compose.project=jane --netw
 docker: Error response from daemon: yorvogate: container.create jane-hello: Binds "/:/host": only named volumes of its own, never a host path
 ```
 
-Both answers as shown mean you're done: `jane` has a Docker that works, and it can't reach the machine. If the second command says hello too, the client talks to Docker itself: check `DOCKER_HOST`.
+Both answers as shown mean you're done: `jane` has a Docker that works, and through this socket it can't reach the machine. If the second command says hello too, the client talks to Docker itself: check `DOCKER_HOST`.
 
 | Instead, you see | Because |
 |---|---|
@@ -174,7 +174,7 @@ Both answers as shown mean you're done: `jane` has a Docker that works, and it c
 | `the name … isn't one of scope jane's` | The name must start with `jane-` or `jane_`. |
 | No `jane.sock` in `/run/yorvogate` | The scope file or the folder was refused: `sudo docker compose logs` says why. |
 
-Everyone in the group can open every socket of this listener, and whoever opens a scope's socket is that scope. Before you add a second client, read how to keep them apart: [in containers](agents.md#an-agent-in-a-container) or [as users of the machine](agents.md#an-agent-on-the-host).
+Everyone in the group can open every socket of this listener, and whoever opens a scope's socket is that scope. Before you add a second client, read how to keep them apart: [in containers](agents.md#an-agent-in-a-container) or [as users of the machine](agents.md#an-agent-on-the-host), where each needs a folder that's there after a reboot too.
 
 A new scope file gets its socket within 2 seconds, without a restart.
 
@@ -211,7 +211,7 @@ sudo useradd --system --no-create-home --shell /usr/sbin/nologin yorvogate
 [Unit]
 Description=YorvoGate, a policy gate for the Docker API
 After=docker.service
-Requires=docker.service
+Wants=docker.service
 
 [Service]
 User=yorvogate
@@ -231,7 +231,7 @@ ProtectHome=true
 WantedBy=multi-user.target
 ```
 
-`docker` is the group of Docker's socket. Check, then start:
+`docker` is the group of Docker's socket. `Wants=`, not `Requires=`: with that one, stopping Docker would stop YorvoGate, and starting Docker wouldn't start it again. Check, then start:
 
 ```bash
 sudo yorvogate check --docker --config /etc/yorvogate/yorvogate.yaml
