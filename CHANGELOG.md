@@ -4,6 +4,10 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Breaking (security)
+
+- `image.load` takes only an archive that is certainly a tar, plain or compressed with gzip or bzip2, to its last byte (`load.invalid`). It refuses one whose first entry's name doesn't start with printable characters, one in a tar format older than POSIX's (`tar --format=v7`), one with no entries, and one with data after its end. What `docker save` and BuildKit write is taken as before. This does not undo an earlier load: a name a past `image.load` already gave on the host stays. With untrusted scopes, check (or pull again) any image names outside the scopes' own namespaces.
+
 ### Added
 
 - An [install guide](https://github.com/yorvolabs/yorvogate/blob/main/docs/installation.md): from the signature to a client that works, with one request that's allowed and one that's refused, for the image and for the binary as a systemd service. It has systemd make the sockets' folder at each boot, since `/run` is emptied then. [An AI agent's Docker socket](https://github.com/yorvolabs/yorvogate/blob/main/docs/agents.md#an-agent-on-the-host) shows the same for each agent's folder.
