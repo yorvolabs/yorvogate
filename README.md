@@ -21,64 +21,11 @@ a scope's client ─ scoped listener ──┘
 
 ## Installing
 
-The image, `ghcr.io/yorvolabs/yorvogate`, for x86_64 and arm64: the static binary on distroless, as a user without privileges. It reaches Docker's socket through the socket's group:
+**[The install guide](docs/installation.md)** goes from the signature to a client that works, with one request that's allowed and one that's refused. In short:
 
-```yaml
-services:
-  yorvogate:
-    image: ghcr.io/yorvolabs/yorvogate:0.5.3   # better: by its digest, from the release notes
-    group_add: ["${DOCKER_GID}", "2000", "2001"]  # Docker's socket's group (stat -c %g /var/run/docker.sock), and its sockets' groups
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ./yorvogate.yaml:/etc/yorvogate/yorvogate.yaml:ro
-      - ./scopes:/etc/yorvogate/scopes:ro
-      - /run/yorvogate:/run/yorvogate           # its sockets, for the host's clients
-      - yorvogate-state:/var/lib/yorvogate     # its state file
-
-volumes:
-  yorvogate-state:
-```
-
-`/run/yorvogate` is a folder YorvoGate's user (65532) can write, on the host: `sudo install -d -o 65532 -g 65532 -m 0755 /run/yorvogate`.
-
-Or a binary from the [releases](https://github.com/yorvolabs/yorvogate/releases) (Linux, x86_64 and arm64), with `SHA256SUMS` and its signature. Each release also carries the JSON Schemas of its [configuration and scope file formats](docs/configuration.md#formats-and-versions) (from 1.0, every 1.x reads 1.0's: [compatibility](docs/compatibility.md)) and the [AppArmor profile](docs/configuration.md#builders) for rootless BuildKit builders, covered by the same checksums.
-
-**Check what you install.** Each release is signed by this repository's release workflow, for its own tag (Sigstore, keyless). Check the signature names the version you install: a signature of another release (an older one, with its known flaws) doesn't check out.
-
-```bash
-version=0.5.3
-cosign verify ghcr.io/yorvolabs/yorvogate:$version \
-  --certificate-identity "https://github.com/yorvolabs/yorvogate/.github/workflows/release.yaml@refs/tags/v$version" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
-
-cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
-  --certificate-identity "https://github.com/yorvolabs/yorvogate/.github/workflows/release.yaml@refs/tags/v$version" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
-sha256sum --check --ignore-missing SHA256SUMS
-```
-
-**What the image was built from.** It carries its SBOM and build provenance. The signed index lists them by their digests, so the signature covers them. Read them by the image's digest, which the release notes give, after checking that digest's signature:
-
-```bash
-digest=sha256:…   # from the release notes
-cosign verify ghcr.io/yorvolabs/yorvogate@$digest \
-  --certificate-identity "https://github.com/yorvolabs/yorvogate/.github/workflows/release.yaml@refs/tags/v$version" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
-
-docker buildx imagetools inspect ghcr.io/yorvolabs/yorvogate@$digest --format '{{json .Provenance}}' | jq 'map_values(.SLSA | {
-  builder: .runDetails.builder.id,
-  source: .buildDefinition.externalParameters.request.root.request.args."vcs:source",
-  revision: .buildDefinition.externalParameters.request.root.request.args."vcs:revision",
-  version: .buildDefinition.externalParameters.request.args."build-arg:VERSION"})'
-docker buildx imagetools inspect ghcr.io/yorvolabs/yorvogate@$digest --format '{{json .SBOM}}'
-```
-
-For each platform, `source` is `https://github.com/yorvolabs/yorvogate`, `revision` is the commit the tag names (`git rev-parse "v$version^{commit}"`), `version` is the version, and `builder` is a run of this repository's Actions. These are claims the release workflow signed: they're worth what the signature's identity check is worth (this workflow, at this tag), and they don't check the build independently. The reproducible binaries do that.
-
-The binaries are reproducible: built from the tag (`make dist VERSION=$version` in the development container), they have the same checksums.
+- **The image,** `ghcr.io/yorvolabs/yorvogate:0.5.3`, for x86_64 and arm64: the static binary on distroless, as a user without privileges (65532). It reaches Docker's socket through the socket's group. Run it by its digest.
+- **Or a binary** from the [releases](https://github.com/yorvolabs/yorvogate/releases) (Linux, x86_64 and arm64), with `SHA256SUMS` and its signature. Each release also carries the JSON Schemas of its [configuration and scope file formats](docs/configuration.md#formats-and-versions) (from 1.0, every 1.x reads 1.0's: [compatibility](docs/compatibility.md)) and the [AppArmor profile](docs/configuration.md#builders) for rootless BuildKit builders, covered by the same checksums.
+- **Check what you install.** Each release is signed by this repository's release workflow, for its own tag (Sigstore, keyless), and [the guide](docs/installation.md#1-check-the-signature) shows how to check it. The image carries its [SBOM and build provenance](docs/installation.md#what-the-image-was-built-from), and the binaries are reproducible.
 
 ## Configuration
 
