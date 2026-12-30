@@ -48,7 +48,7 @@ YorvoGate's own user must be in the group to give it its sockets (in its contain
 }
 ```
 
-- **Its objects** are the ones with its owner label. The label is Compose's project label, so `docker compose -p ana` works as it is: Compose names and labels everything for the project. Other scopes' (and the host's) containers, networks and volumes don't exist for it.
+- **Its objects** are the ones with its owner label. The label is Compose's project label, so `docker compose -p ana` works as it is: Compose names and labels everything for the project. Start it with `up -d`: without `-d`, Compose reads Docker's events, which [a scope doesn't get](configuration.md#what-a-scope-may-do), and ends with an error. Other scopes' (and the host's) containers, networks and volumes don't exist for it.
 - **What it creates** must carry the label, and its names must start with `ana-` or `ana_`. With the plain CLI, that's `--label com.docker.compose.project=ana --name ana-…`. Docker's default bridge is refused (every container on it can reach every other), so containers join a network of its own, or `none`. Put this in the agent's instructions; a refusal says what was missing:
 
   ```bash

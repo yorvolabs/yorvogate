@@ -84,7 +84,7 @@ A scope is what one client may reach. `/etc/yorvogate/scopes/jane.json`:
 }
 ```
 
-What `jane` creates must carry that label and have a name that starts with one of those prefixes. Compose does both by itself for a project named `jane`. Start its projects with `docker compose up -d`: without `-d`, Compose 5.8.1 fails, because YorvoGate refuses how it asks for Docker's events (`the header Accept is given more than once`).
+What `jane` creates must carry that label and have a name that starts with one of those prefixes. Compose does both by itself for a project named `jane`. Start its projects with `docker compose up -d`, and follow them with `docker compose logs -f`. Without `-d`, Compose also reads Docker's events, which [a scope doesn't get](configuration.md#what-a-scope-may-do), so it ends with an error (`yorvogate: the header Accept is given more than once`).
 
 Both files must be readable by YorvoGate's user, and writable only by root:
 
