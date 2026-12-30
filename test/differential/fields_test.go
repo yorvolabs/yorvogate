@@ -84,6 +84,9 @@ var refusedElsewhere = map[string]string{
 	"network.create Internal":                                                     "TestAnEgressFreeScopeCreatesInternalNetworks",
 	"network.create IPAM.Config":                                                  "TestNetworksOfItsOwn",
 	"network.create IPAM.Config[].Subnet":                                         "TestNetworksOfItsOwn",
+	"network.create IPAM.Config[].IPRange":                                        "TestNetworksWithoutSubnetsNameNoAddresses",
+	"network.create IPAM.Config[].Gateway":                                        "TestNetworksWithoutSubnetsNameNoAddresses",
+	"network.create IPAM.Config[].AuxiliaryAddresses":                             "TestNetworksWithoutSubnetsNameNoAddresses",
 }
 
 // Every field the gate checks is refused somewhere: by an attack here that sets it (and so by every

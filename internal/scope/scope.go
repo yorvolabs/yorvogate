@@ -57,7 +57,7 @@ type Scope struct {
 	// Containers was 0.1's key for containers a scope could use: refused, with why.
 	Containers json.RawMessage `json:"containers,omitempty"`
 	// Subnets, when set, are where its networks' addresses must be: each network it creates names
-	// its subnet, inside one of these.
+	// its subnet, inside one of these. Without them it names none: Docker picks from its own pools.
 	Subnets []string `json:"subnets,omitempty"`
 	// Certificates (on an mTLS listener) are its client certificates' public keys: when listed, only
 	// a certificate with one of them is the scope, so one is revoked by removing it, and two are
@@ -806,12 +806,8 @@ func (s *Scope) OtherOwner(labels map[string]string) string {
 	return ""
 }
 
-// Contains tells whether a subnet is inside one of the scope's (true when it has none).
+// Contains tells whether a subnet is inside one of the scope's (never, when it has none).
 func (s *Scope) Contains(subnet netip.Prefix) bool {
-	if len(s.subnets) == 0 {
-		return true
-	}
-
 	for _, own := range s.subnets {
 		if own.Contains(subnet.Addr()) && own.Bits() <= subnet.Bits() {
 			return true
@@ -821,7 +817,7 @@ func (s *Scope) Contains(subnet netip.Prefix) bool {
 	return false
 }
 
-// HasSubnets tells whether its networks must name subnets of its own.
+// HasSubnets tells whether its networks must name subnets of its own; without, they name none.
 func (s *Scope) HasSubnets() bool {
 	return len(s.subnets) > 0
 }

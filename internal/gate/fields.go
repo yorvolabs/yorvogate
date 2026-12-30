@@ -271,7 +271,7 @@ var (
 
 	ipamConfig = decided("IPAMConfig", reflect.TypeFor[network.IPAMConfig](),
 		checkedBy("createNetwork (inside the scope's subnets)", "Subnet"),
-		freeAs("addresses within the subnet, which is checked: Docker refuses one outside it (\"parent subnet … doesn't contain\"; the nightly leg checks it)", "IPRange", "Gateway", "AuxAddress"))
+		checkedBy("createNetwork (refused when the scope has no subnets; with subnets, forwarded and Docker refuses one outside it, \"parent subnet … doesn't contain\" — the nightly leg checks it)", "IPRange", "Gateway", "AuxAddress"))
 
 	ipam = decided("IPAM", reflect.TypeFor[network.IPAM](),
 		checkedBy("createNetwork (the default driver)", "Driver"),

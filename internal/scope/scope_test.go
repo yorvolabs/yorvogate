@@ -441,8 +441,8 @@ func TestSubnets(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if free.HasSubnets() || !free.Contains(netip.MustParsePrefix("172.20.0.0/16")) {
-		t.Error("a scope without subnets takes Docker's")
+	if free.HasSubnets() || free.Contains(netip.MustParsePrefix("172.20.0.0/16")) || free.Contains(netip.MustParsePrefix("0.0.0.0/0")) {
+		t.Error("a scope without subnets has some")
 	}
 }
 

@@ -31,9 +31,9 @@ cleanup() {
 trap cleanup EXIT
 cleanup
 
-# scope NAME KEY: its file, renamed into place once whole
+# scope NAME KEY [SUBNET]: its file, renamed into place once whole
 scope() {
-	printf '{"version": 1, "owner": {"label": "%s", "value": "ygo-%s"}, "prefixes": ["ygo-%s-"]}\n' "$2" "$1" "$1" > "$dir/scopes/$1.json.new"
+	printf '{"version": 1, "owner": {"label": "%s", "value": "ygo-%s"}, "prefixes": ["ygo-%s-"]%s}\n' "$2" "$1" "$1" "${3:+, \"subnets\": [\"$3\"]}" > "$dir/scopes/$1.json.new"
 	chmod 600 "$dir/scopes/$1.json.new"
 	mv "$dir/scopes/$1.json.new" "$dir/scopes/$1.json"
 	for _ in $(seq 40); do [ -S "$sockets/$1.sock" ] && break; sleep 0.25; done
@@ -164,6 +164,9 @@ say "== However much one scope makes, it can't keep another from pruning"
 # 18 of each kind, each with nearly 1 MiB of labels: over 16 MiB a list
 big=$(head -c 60000 /dev/zero | tr '\0' p)
 padded=""
+# Subnets of its own, read within 2 seconds: only then may it name its networks'
+scope jane "$project" 10.231.77.0/24
+sleep 5
 for i in $(seq 16); do padded="$padded org.yorvolabs.ygo.pad$i=$big"; done
 for i in $(seq 18); do
 	# Of their own: Docker's default pools have about 30 networks
