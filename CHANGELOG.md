@@ -6,7 +6,14 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [1.0.0-rc.3] - 2026-12-30
 
-The third release candidate of 1.0.0, to try 1.0 on real hosts before 1.0.0. It isn't for production. It refuses two kinds of request that 1.0.0-rc.2 took (below). Before you update: if a scope's networks name their subnet and its file has no `subnets`, add them there. Nothing else in the configuration, the scope files or the state file changes.
+The third release candidate of 1.0.0, to try 1.0 on real hosts before 1.0.0. It isn't for production. It fixes security flaws in 1.0.0-rc.2 and rc.1 (below, and the advisories [GHSA-m328-8jcm-xfv6](https://github.com/yorvolabs/yorvogate/security/advisories/GHSA-m328-8jcm-xfv6) and [GHSA-9c7v-w287-hxv6](https://github.com/yorvolabs/yorvogate/security/advisories/GHSA-9c7v-w287-hxv6)), and refuses two kinds of request that 1.0.0-rc.2 took (below). Before you update: if a scope's networks name their subnet and its file has no `subnets`, add them there. Nothing else in the configuration, the scope files or the state file changes.
+
+### Security
+
+- **A scope could have Docker load images under names its policy never checked** (1.0.0-rc.2, rc.1, and 0.5.3 and earlier, [GHSA-m328-8jcm-xfv6](https://github.com/yorvolabs/yorvogate/security/advisories/GHSA-m328-8jcm-xfv6)). `image.load` knew a zstd archive only by its usual first bytes. Docker also takes one that starts with a skippable frame, and such an archive could be made to look to YorvoGate like an empty tar, with no names to check. So a scope could replace any image name on the host, another scope's included, and the next container created from that name ran the scope's image. An image used by its digest wasn't affected. This isn't the flaw 0.5.1 fixed: it uses no link.
+- **A scope whose file has no `subnets` could take over the host's routes** (1.0.0-rc.2, rc.1, and 0.5.3 and earlier, [GHSA-9c7v-w287-hxv6](https://github.com/yorvolabs/yorvogate/security/advisories/GHSA-9c7v-w287-hxv6)). YorvoGate let it name any subnet for a network, and Docker routes the host's own traffic for a network's subnet to that network. So a scope could cut the host and other scopes off from those addresses, and receive and answer the host's requests to them. Scopes whose file lists `subnets` weren't affected.
+
+What each fix refuses, and what to check after the update, is below.
 
 ### Breaking (security)
 
