@@ -94,27 +94,48 @@ func TestRefusedLinesAreLimitedInAll(t *testing.T) {
 	}
 }
 
+// inOneMinute does what's counted within a minute of the clock, from the start again if the minute
+// turned meanwhile: the limits on log lines begin anew with each.
+func inOneMinute(do func()) {
+	for {
+		minute := time.Now().Truncate(time.Minute)
+		do()
+
+		if time.Now().Truncate(time.Minute).Equal(minute) {
+			return
+		}
+	}
+}
+
 // A scope refused for anything is logged within its limits, by its name; the client past its scope's
 // limits doesn't use them up.
 func TestAScopesRefusalsDontFloodTheLog(t *testing.T) {
 	d := startDocker(t)
-	addr, g, _ := limitedGate(t, d, "{}", MaxConnections)
 
-	var log bytes.Buffer
+	var (
+		g   *Gate
+		log *bytes.Buffer
+	)
 
-	g.log = slog.New(slog.NewJSONHandler(&log, nil))
-	p := dial(t, addr)
+	inOneMinute(func() {
+		var addr string
 
-	for range 25 {
-		p.start("DELETE /v1.56/containers/blog-web-1", janesCredentials, "")
+		addr, g, _ = limitedGate(t, d, "{}", MaxConnections)
+		log = &bytes.Buffer{}
+		g.log = slog.New(slog.NewJSONHandler(log, nil))
+		p := dial(t, addr)
 
-		if status, _, _ := p.answer(); status != 404 {
-			t.Fatalf("%d", status)
+		for range 25 {
+			p.start("DELETE /v1.56/containers/blog-web-1", janesCredentials, "")
+
+			if status, _, _ := p.answer(); status != 404 {
+				t.Fatalf("%d", status)
+			}
 		}
-	}
 
-	p.start("POST /v1.56/swarm/init", janesCredentials, "")
-	p.answer()
+		p.start("POST /v1.56/swarm/init", janesCredentials, "")
+		p.answer()
+	})
 
 	if n := strings.Count(log.String(), `"msg":"refused"`); n != 11 || strings.Count(log.String(), `"scope":"jane"`) != 11 {
 		t.Errorf("%d lines:\n%s", n, log.String())

@@ -508,20 +508,27 @@ func TestARefusedConnectionFreesTheListenersSlotAtOnce(t *testing.T) {
 // A scope refused past its limits is logged at most 10 times a minute: its refusals can come by the
 // thousand a second. Every one is answered, and counted.
 func TestAScopePastItsLimitsDoesntFloodTheLog(t *testing.T) {
-	d := startDocker(t)
-	d.hold = make(chan struct{})
-	defer close(d.hold)
+	var g *Gate
 
-	addr, g, _ := limitedGate(t, d, "{requests: 1}", MaxConnections)
+	inOneMinute(func() {
+		d := startDocker(t)
+		d.hold = make(chan struct{})
 
-	dial(t, addr).send("jane", token)
-	eventually(t, "jane's request at Docker", func() bool { return d.holding.Load() == 1 })
+		var addr string
 
-	for range 25 {
-		if status, code, _ := dial(t, addr).ask("jane", token); status != http.StatusTooManyRequests || code != string(CodeScopeRequests) {
-			t.Fatalf("%d %s", status, code)
+		addr, g, _ = limitedGate(t, d, "{requests: 1}", MaxConnections)
+
+		t.Cleanup(func() { close(d.hold) })
+
+		dial(t, addr).send("jane", token)
+		eventually(t, "jane's request at Docker", func() bool { return d.holding.Load() == 1 })
+
+		for range 25 {
+			if status, code, _ := dial(t, addr).ask("jane", token); status != http.StatusTooManyRequests || code != string(CodeScopeRequests) {
+				t.Fatalf("%d %s", status, code)
+			}
 		}
-	}
+	})
 
 	logged := 0
 	for _, l := range limitedLog.Lines() {
