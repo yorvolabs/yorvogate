@@ -2,11 +2,24 @@
 
 What YorvoGate adds to a request's time, how much memory it takes to list a large host's images, and how its cost grows with the number of scopes. Every number here comes from the benchmark in [`test/bench`](../test/bench/README.md), which anyone can run. It's re-run for each release.
 
+**In short, for 1.0.0:**
+
+| | Through YorvoGate |
+|---|---|
+| Listing, starting, exec | Within 6% of Docker's own time |
+| A ping, an inspect | 0.24 to 0.68 ms more |
+| Creating a container | About 29 ms more, 1.8 × Docker's time. It follows how long the host's Docker takes to inspect an image |
+| Loading a 1 GiB image | About 2.3 s more, 1.24 × Docker's time |
+| Memory | 17 MiB idle, 25 MiB with 10 lists of 10,000 images at once |
+| 10,000 scopes instead of 1 | A refusal takes the same 0.2 ms. The start takes 1.4 s, and memory goes from 17 to 188 MiB |
+
+[What the numbers say](#what-the-numbers-say) explains them.
+
 ## How it's measured
 
 - **The machine** is CI's: GitHub's `ubuntu-26.04` runner, with the pinned Docker Engine on the containerd image store. Each run records the CPU model, the number of CPUs, the memory, the kernel and Docker's version beside its numbers, because the runner pool mixes CPU models. The machine line above each table says which one these came from.
 - **Nothing crosses a network.** The client, YorvoGate and Docker are on one machine, over unix sockets or loopback TCP. A real deployment adds its own network time, the same with or without the gate.
-- **Through YorvoGate, and straight to Docker, in the same run.** Each request is sent three ways in turn: through a scope's own socket, through a token listener, and straight to Docker's socket. The order rotates with each sample, so the machine's noise falls on each alike. A row's "added" is the gate's p50 minus Docker's, and "× Docker's" is the gate's p50 over Docker's.
+- **Through YorvoGate, and straight to Docker, in the same run.** Each request is sent three ways in turn: through a scope's own socket, through a token listener, and straight to Docker's socket. The order rotates with each sample, so the machine's noise falls on each alike. p50 is the median, and p99 the time that 99 of 100 requests stay under. A row's "added" is the gate's p50 minus Docker's, and "× Docker's" is the gate's p50 over Docker's.
 - **Gate and Docker do the same work.** A scope's container list goes through the gate unfiltered, and the gate adds the scope's filter. The direct request gives Docker the same filter itself. A scope's image list isn't filtered on either side: the gate can't give Docker a filter, since a scope also sees the images in no protected namespace (such as `alpine`), so Docker builds its whole list either way. The image list's row is what the gate adds to that; on a host of many images, Docker's own list is most of a scope's wait.
 - **The gate runs as in a small container:** with `GOMEMLIMIT=200MiB`, as [the image spool](configuration.md#the-image-spool) advises under a 256 MiB memory limit, with the per-scope [limits](configuration.md#limits) at their defaults, and with the policy of a site's containers that Quire Server uses (capabilities, no-new-privileges, ulimits, memory and pids), so a create is checked field by field.
 

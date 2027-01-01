@@ -13,11 +13,9 @@ apparmor=${YGC_APPARMOR:-}
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
-# block HEADING LANG N: the Nth fenced LANG block under the "## HEADING" section of the docs ("" for
-# the part before the first section)
+# block HEADING LANG N: the Nth fenced LANG block under the "## HEADING" section of the docs
 block() {
 	awk -v heading="## $1" -v lang="$2" -v n="$3" '
-		BEGIN { in_section = (heading == "## ") }
 		/^## / { in_section = ($0 == heading) }
 		in_section && $0 == "```" lang { count++; if (count == n) { inside = 1; next } }
 		inside && /^```$/ { exit }
@@ -46,7 +44,7 @@ mkdir -p "$dir/scopes" "$dir/sockets" "$dir/ygd-jane/docker" "$dir/app"
 
 # The configuration: the reference's top-level settings and its "sites" listener (its socket group
 # is a host's, so it's left out: the sockets are this process's group's)
-block "" yaml 1 | awk '
+block "The configuration file" yaml 1 | awk '
 	/^listeners:/ { print; listeners = 1; next }
 	!listeners { print; next }
 	/^  - name: / { sites = ($3 == "sites") }

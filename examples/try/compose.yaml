@@ -1,0 +1,51 @@
+# Try YorvoGate without changing your machine: the gate, and a client, jane, that has only its own
+# socket. For trying only: to run it for real, follow docs/installation.md.
+name: yorvogate-try
+
+services:
+  gate:
+    image: ghcr.io/yorvolabs/yorvogate:1.0.0
+    group_add: ["${DOCKER_GID:?the group of Docker's socket: see the README's quick start}"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - sockets:/run/yorvogate
+    configs:
+      - {source: gate, target: /etc/yorvogate/yorvogate.yaml}
+      - {source: jane, target: /etc/yorvogate/scopes/jane.json}
+
+  # A client with a Docker CLI. It never gets Docker's own socket.
+  jane:
+    image: docker:29-cli
+    command: sleep infinity
+    environment:
+      DOCKER_HOST: unix:///run/yorvogate/jane.sock
+    volumes:
+      # jane is the only client here, so it gets the sockets' folder. With a second client, give each one
+      # its own socket alone, never the folder: see docs/agents.md.
+      - sockets:/run/yorvogate:ro
+    depends_on: [gate]
+
+configs:
+  gate:
+    content: |
+      version: 1
+      upstream: unix:///var/run/docker.sock
+      daemon: {without_lsm: true}   # Docker Desktop has neither AppArmor nor SELinux
+      listeners:
+        - name: clients
+          mode: scoped
+          scope_sockets: /run/yorvogate
+          scopes: /etc/yorvogate/scopes
+  jane:
+    content: |
+      {
+        "version": 1,
+        "owner": {"label": "com.docker.compose.project", "value": "jane"},
+        "prefixes": ["jane-", "jane_"]
+      }
+
+volumes:
+  sockets:   # in memory, and owned by the gate's user
+    driver_opts: {type: tmpfs, device: tmpfs, o: "uid=65532,gid=65532,mode=0755"}

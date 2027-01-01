@@ -4,6 +4,10 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Changed
+
+- The documentation is easier to read and to find your way in: a new README with a quick start that runs on any machine with Docker, a [front page](docs/README.md) that explains the words, and new pages for [troubleshooting](docs/troubleshooting.md) and [upgrading](docs/upgrading.md). The [configuration reference](docs/configuration.md) and the [threat model](docs/threat-model.md) have the same rules in a clearer order, and links to sections of these two pages still work. Nothing in the program changes.
+
 ## [1.0.0] - 2027-01-02
 
 YorvoGate 1.0: the stable promise. What it reads, gives and answers holds for every 1.x release: you can update and roll back within 1.x without changing your files, your scripts or what you match on ([what every 1.x keeps](https://github.com/yorvolabs/yorvogate/blob/v1.0.0/docs/compatibility.md)). It refuses requests, configurations and scope files that 0.5.4 takes, so before you update from 0.5.4:
