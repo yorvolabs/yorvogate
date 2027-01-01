@@ -75,7 +75,7 @@ Container, network and volume names are a scope's by its longest prefix. Once a 
 
 ## Compared with other gates
 
-A gate that checks a request and then forwards the client's own bytes holds only if it reads them exactly as Docker will. CVE-2024-41110 is Docker's AuthZ plugins failing that. YorvoGate forwards the value it checked ([point 4](#4-it-cant-be-read-one-way-and-run-another)), so it doesn't depend on reading as Docker does. [How YorvoGate compares](comparison.md) sets this, and the rest, against the other proxies and AuthZ plugins.
+A gate that checks a request and then forwards the client's own bytes holds only if it reads them exactly as Docker will. CVE-2024-41110 is Docker's AuthZ plugins failing that. YorvoGate forwards the value it checked ([point 4](#4-it-cant-be-read-one-way-and-run-another)), so it doesn't depend on reading as Docker does. An image archive is the exception: once it's checked, it's forwarded as it came, so YorvoGate must read it as Docker does. That's why it takes only an archive that is certainly a tar, plain, gzip or bzip2, and refuses links and special entries. [How YorvoGate compares](comparison.md) sets this, and the rest, against the other proxies and AuthZ plugins.
 
 ## Out of scope
 

@@ -22,6 +22,8 @@ services:
     environment:
       DOCKER_HOST: unix:///run/yorvogate/jane.sock
     volumes:
+      # jane is the only client here, so it gets the sockets' folder. With a second client, give each one
+      # its own socket alone, never the folder: see docs/agents.md.
       - sockets:/run/yorvogate:ro
     depends_on: [gate]
 

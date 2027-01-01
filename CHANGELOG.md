@@ -6,7 +6,7 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ### Changed
 
-- The documentation is easier to read and to find your way in: a new README with a quick start that runs on any machine with Docker, a [front page](docs/README.md) that explains the words, and new pages for [troubleshooting](docs/troubleshooting.md) and [upgrading](docs/upgrading.md). The [configuration reference](docs/configuration.md) and the [threat model](docs/threat-model.md) have the same rules in a clearer order, and every link to a section still works. Nothing in the program changes.
+- The documentation is easier to read and to find your way in: a new README with a quick start that runs on any machine with Docker, a [front page](docs/README.md) that explains the words, and new pages for [troubleshooting](docs/troubleshooting.md) and [upgrading](docs/upgrading.md). The [configuration reference](docs/configuration.md) and the [threat model](docs/threat-model.md) have the same rules in a clearer order, and links to sections of these two pages still work. Nothing in the program changes.
 
 ## [1.0.0] - 2027-01-02
 
