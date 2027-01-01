@@ -4,7 +4,7 @@ services:
   # A new volume is root's: handed to the user who runs the checks before "go" starts (Compose runs
   # it first, by itself), again whole only when that user changes.
   cache:
-    image: golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c
+    image: golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50
     user: "0:0"
     command:
       - sh
@@ -16,7 +16,7 @@ services:
       org.yorvolabs.project: yorvogate
 
   go:
-    image: golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c
+    image: golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50
     user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
     depends_on:
       cache:
