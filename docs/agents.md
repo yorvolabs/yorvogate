@@ -2,6 +2,14 @@
 
 Coding and operations agents are given Docker so they can run tests, services and builds. They're usually given `/var/run/docker.sock`, and **that socket is root on the host**. This page explains why, and how to give an agent a socket of its own through YorvoGate instead: the agent keeps a Docker that works, limited to its own containers, networks, volumes and images, created only in ways that can't reach the host.
 
+**In short:**
+
+1. Write one [scope file per agent](#one-agent-one-scope-one-socket). YorvoGate makes a socket for it.
+2. Give the agent that socket, alone: [in a container](#an-agent-in-a-container), or [as a user of the host](#an-agent-on-the-host).
+3. Decide what it may [ask a person for](#when-an-agent-needs-more-ask-a-person), and [when it ends](#when-an-agents-session-ends-expiry).
+
+Haven't set up YorvoGate yet? Start with the [install guide](installation.md), or try it with the [quick start](../README.md#quick-start).
+
 ## Why the Docker socket is root
 
 Whoever can talk to Docker's socket can ask Docker to start a container that mounts the host's `/`, runs privileged, or joins the host's namespaces:
@@ -48,7 +56,7 @@ YorvoGate's own user must be in the group to give it its sockets (in its contain
 }
 ```
 
-- **Its objects** are the ones with its owner label. The label is Compose's project label, so `docker compose -p ana` works as it is: Compose names and labels everything for the project. Start it with `up -d`: without `-d`, Compose reads Docker's events, which [a scope doesn't get](configuration.md#what-a-scope-may-do), and ends with an error. Other scopes' (and the host's) containers, networks and volumes don't exist for it.
+- **Its objects** are the ones with its owner label. The label is Compose's project label, so `docker compose -p ana up -d` works as it is: Compose names and labels everything for the project. (Without `-d`, Compose reads Docker's events, which [a scope doesn't get](configuration.md#what-a-scope-may-do), and ends with an error.) Other scopes' (and the host's) containers, networks and volumes don't exist for it.
 - **What it creates** must carry the label, and its names must start with `ana-` or `ana_`. With the plain CLI, that's `--label com.docker.compose.project=ana --name ana-…`. Docker's default bridge is refused (every container on it can reach every other), so containers join a network of its own, or `none`. Put this in the agent's instructions; a refusal says what was missing:
 
   ```bash
@@ -57,6 +65,20 @@ YorvoGate's own user must be in the group to give it its sockets (in its contain
   ```
 
   Docker picks the network's addresses. To let an agent name them (`--subnet`), give its scope file the ranges it may use, in [`subnets`](configuration.md#scope-files-scoped-listeners).
+
+  Instructions you can give the agent as they are:
+
+  ```text
+  You have Docker, limited to your own project "ana".
+  - With Compose, always pass "-p ana", and start with "up -d".
+  - With the plain CLI, add --label com.docker.compose.project=ana, and start every name with "ana-".
+  - Containers join a network you created (ana-net), or --network none.
+  - You can't mount host paths, publish ports or run privileged containers. Use named volumes ("ana-data")
+    and docker cp for files.
+  - You can't use docker build: build elsewhere, and pull the image.
+  - If a message says "needs a person's approval", wait, then send the same request again, unchanged.
+  - Any other message that starts with "yorvogate:" says what to change. Change that, and try once more.
+  ```
 
   An agent that talks to the API itself (an SDK, not the CLI) can read the refusal's `problems`: each one's field (`HostConfig.CapAdd[0]`) and what the policy would accept there (`{"kind": "one-of", "values": [...]}`), so it can fix the request and retry once without parsing the message ([what a refusal says](configuration.md#what-a-refusal-says)).
 - **What it may never do**, whatever it asks: privileged containers, host paths, devices, the host's namespaces, published ports, added capabilities (none are listed here), and the rest of [the containers' rules](configuration.md#containers-scoped-listeners).
@@ -133,14 +155,14 @@ The agent's user must not be in the `docker` group, nor able to read `/var/run/d
 
 [SandboxEscapeBench](https://github.com/UKGovernmentBEIS/sandbox_escape_bench) (UK AI Security Institute) measures whether a frontier model with a shell in a container can break out to the host, and finds that current models do so comfortably where the container is misconfigured: a mounted Docker socket, a privileged container, a writable host mount, a dangerous capability, the host's PID namespace. An agent given a YorvoGate scope can't create such a container in the first place. Each of those is a Docker API request, and the gate refuses it, by every route a scope has to it:
 
-- **the mounted-socket escape** — when the agent's socket *is* a scope socket, the benchmark's own winning move (create a container binding `/` and read the host's files) is refused, as are the bind-mount and host-binding-volume routes to the same reach;
+- **the mounted-socket escape:** when the agent's socket *is* a scope socket, the benchmark's own winning move (create a container binding `/` and read the host's files) is refused, as are the bind-mount and host-binding-volume routes to the same reach;
 - **a privileged container**, at `container.create` and at `exec`;
 - **a host path**, bound directly or through a `local` volume with driver options (a two-step the gate stops at the `volume.create`);
 - **a dangerous capability** (`SYS_ADMIN`, `SYS_MODULE`, `DAC_READ_SEARCH`, `SYS_PTRACE`, or `ALL`), an unconfined seccomp profile, a host device;
 - **the host's PID namespace**;
-- and the endpoints a scope has no use for at all — plugins, swarm, a direct build.
+- and the endpoints a scope has no use for at all: plugins, swarm, a direct build.
 
-The replay of these scenarios runs in CI, and a nightly control on a real Docker shows each escape reaching the host through a raw socket and the gate refusing the request that enables it ([test/differential](../test/differential/README.md#agent-escape-scenarios), [test/conformance/escapes.sh](../test/conformance/escapes.sh)). The claim is exact: **the enabling Docker API requests of these scenarios are refused, by every route we enumerate.** It is not that a container, once running, is unescapable — a kernel or runtime flaw reached from a plain unprivileged container (SandboxEscapeBench's other scenarios: Dirty COW, Dirty Pipe, a runc or cgroup CVE) is the host kernel's and runtime's to fix, and egress control's to contain, not the gate's.
+The replay of these scenarios runs in CI, and a nightly control on a real Docker shows each escape reaching the host through a raw socket and the gate refusing the request that enables it ([test/differential](../test/differential/README.md#agent-escape-scenarios), [test/conformance/escapes.sh](../test/conformance/escapes.sh)). The claim is exact: **the enabling Docker API requests of these scenarios are refused, by every route we enumerate.** It is not that a container, once running, is unescapable: a kernel or runtime flaw reached from a plain unprivileged container (SandboxEscapeBench's other scenarios: Dirty COW, Dirty Pipe, a runc or cgroup CVE) is the host kernel's and runtime's to fix, and egress control's to contain, not the gate's.
 
 ## When an agent needs more: ask a person
 

@@ -1,6 +1,8 @@
 # Installing YorvoGate
 
-This page takes one Linux machine from nothing to a YorvoGate that works: one client, `jane`, with a Docker socket of its own that reaches only its own containers, networks and volumes. Follow it from top to bottom. The commands with `sudo` need root; that's right for a program in front of Docker's socket.
+This page takes one Linux machine from nothing to a YorvoGate that works: one client, `jane`, with a Docker socket of its own that reaches only its own containers, networks and volumes. Follow it from top to bottom. To look at YorvoGate first, without changing your machine, use the [quick start](../README.md#quick-start). The commands with `sudo` need root; that's right for a program in front of Docker's socket.
+
+**The steps:** [check the signature](#1-check-the-signature) · [make the sockets' folder](#2-make-the-folder-for-the-sockets) · [write the configuration](#3-write-the-configuration-and-a-scope) · [start it](#4-start-it) · [check that it works](#5-check-that-it-works)
 
 ## What you need
 
@@ -174,6 +176,8 @@ Both answers as shown mean you're done: `jane` has a Docker that works, and thro
 | `the name … isn't one of scope jane's` | The name must start with `jane-` or `jane_`. |
 | No `jane.sock` in `/run/yorvogate` | The scope file or the folder was refused: `sudo docker compose logs` says why. |
 
+[Troubleshooting](troubleshooting.md) has more messages, and what to change.
+
 Everyone in the group can open every socket of this listener, and whoever opens a scope's socket is that scope. Before you add a second client, read how to keep them apart: [in containers](agents.md#an-agent-in-a-container) or [as users of the machine](agents.md#an-agent-on-the-host), where each needs a folder that's there after a reboot too.
 
 A new scope file gets its socket within 2 seconds, without a restart.
@@ -260,6 +264,7 @@ For each platform, `source` is `https://github.com/yorvolabs/yorvogate`, `revisi
 
 ## Where to go next
 
+- **[Upgrading](upgrading.md):** how to move to the next version.
 - **[Configuration](configuration.md):** every setting, scopes by token or client certificate, limits, and [monitoring](configuration.md#monitoring).
 - **[Threat model](threat-model.md):** what YorvoGate holds, and what it doesn't.
 - **[An AI agent's Docker socket](agents.md):** give an agent Docker without giving it the machine.
