@@ -171,6 +171,16 @@ type running struct {
 func start(t *testing.T, dir, content string) *running {
 	t.Helper()
 
+	c, err := config.Parse([]byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listeners := len(c.Listeners)
+	if c.Admin != nil {
+		listeners++
+	}
+
 	r := &running{config: filepath.Join(dir, "yorvogate.yaml"), log: &lines{}, done: make(chan error, 1)}
 	r.write(t, content)
 
@@ -178,9 +188,6 @@ func start(t *testing.T, dir, content string) *running {
 	r.cancel = cancel
 
 	go func() { r.done <- serve(ctx, r.config, slog.New(slog.NewJSONHandler(r.log, nil))) }()
-
-	// SIGHUP is taken before the first listener opens: from then on, it may be sent
-	r.log.wait(t, 1, msg("listening"))
 
 	t.Cleanup(func() {
 		cancel()
@@ -191,6 +198,9 @@ func start(t *testing.T, dir, content string) *running {
 			t.Error("serve didn't stop")
 		}
 	})
+
+	// They open one after another: once the last has, a test may connect to any, or send SIGHUP
+	r.log.wait(t, listeners, msg("listening"))
 
 	return r
 }

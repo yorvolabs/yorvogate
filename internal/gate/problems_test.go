@@ -123,6 +123,9 @@ func TestMain(m *testing.M) {
 
 	code := m.Run()
 
+	// Held until the exit: a request that a test left may still be refused
+	refusalsMu.Lock()
+
 	if len(refusalFaults) > 0 {
 		fmt.Fprintf(os.Stderr, "%d of the %d refusals answered break the refusal format's rules:\n", len(refusalFaults), refusalsSeen)
 
