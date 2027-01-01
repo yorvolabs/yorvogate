@@ -22,7 +22,7 @@ This checks the image's signature and keeps the digest it was checked for, so wh
 
 ```bash
 mkdir -p ~/yorvogate && cd ~/yorvogate
-version=0.5.4
+version=1.0.0
 digest=$(cosign verify "ghcr.io/yorvolabs/yorvogate:$version" \
   --certificate-identity "https://github.com/yorvolabs/yorvogate/.github/workflows/release.yaml@refs/tags/v$version" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
@@ -185,7 +185,7 @@ Each release has static binaries for Linux, x86_64 (`amd64`) and arm64, with `SH
 **Step 1:** download the archive, check the signature of `SHA256SUMS`, then the archive against it:
 
 ```bash
-version=0.5.4
+version=1.0.0
 archive=yorvogate-$version-linux-amd64.tar.gz   # or -arm64
 base=https://github.com/yorvolabs/yorvogate/releases/download/v$version
 curl -fsSL --remote-name-all "$base/$archive" "$base/SHA256SUMS" "$base/SHA256SUMS.sigstore.json"

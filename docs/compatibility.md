@@ -53,7 +53,7 @@ A request that a 1.x allows, but that reaches beyond its scope, may be refused i
 
 Tests fail when a 1.x takes away from any of them, and when YorvoGate has a code, metric, setting, command or endpoint that is neither there nor in [`unfrozen.txt`](../test/contract/unfrozen.txt), which says why.
 
-The folder is frozen at 1.0.0. Until then, a release candidate may still change it: its release prints what changed since the candidate before, and 1.0.0 must have exactly what its last candidate had. From 1.0.0 on, CI checks that the folder stays as the `v1.0.0` tag has it. The one exception is `security-exceptions.txt`, which gains a row for each `Breaking (security)` entry of the changelog. A later release that adds something keeps it in a folder of its own, `test/contract/<version>`, held to its own tag the same way.
+The folder is frozen at 1.0.0: CI checks that the folder stays as the `v1.0.0` tag has it. The one exception is `security-exceptions.txt`, which gains a row for each `Breaking (security)` entry of the changelog. A later release that adds something keeps it in a folder of its own, `test/contract/<version>`, held to its own tag the same way.
 
 ## How long a release gets fixes
 

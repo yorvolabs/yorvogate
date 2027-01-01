@@ -578,7 +578,7 @@ profile yorvogate-buildkit-rootless flags=(unconfined) {
 Each release carries it, in its `SHA256SUMS` (signed, as the [install guide](installation.md#the-binary-instead-of-the-image) shows), so take the copy of the version you run:
 
 ```sh
-version=0.5.4
+version=1.0.0
 base=https://github.com/yorvolabs/yorvogate/releases/download/v$version
 curl -fsSLO "$base/yorvogate-buildkit-rootless" -O "$base/SHA256SUMS" -O "$base/SHA256SUMS.sigstore.json"
 # check SHA256SUMS's signature as the install guide shows, then:

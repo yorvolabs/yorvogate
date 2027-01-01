@@ -12,69 +12,69 @@ What YorvoGate adds to a request's time, how much memory it takes to list a larg
 
 ## Results
 
-The tables below are `results.md` from a full CI run of 2026-12-14 on commit e018b25 (0.5.2-rc.1), on GitHub's `ubuntu-26.04` runner with Docker Engine 29.10.0 on the containerd image store. 0.5.2 is the same gate code: after that commit, only documentation changed. 1.0.0-rc.1 has the same request path: since 0.5.2, it changed only how the configuration and the state file are read. 1.0.0-rc.2 changes the request path, and these tables aren't measured on it. The run includes what 0.5.2 changed in how lists are read and objects are looked up. That night's scheduled run on the same commit, on a slower CPU (AMD EPYC 7763), gave the same ratios to Docker's time within 0.05, except the image loads', which follow the disk. The regression gate's [`baseline.json`](../test/bench/baseline.json) is unchanged: the medians of three full CI runs of 2026-11-22, on Docker Engine 29.10.0, on three CPU models.
+The tables below are `results.md` from a full CI run of 2027-01-01 on commit 28b6b11, on GitHub's `ubuntu-26.04` runner with Docker Engine 29.10.0 on the containerd image store. 1.0.0 is the same gate code: between that commit and the release, only documentation changed. The run of the night before, on the same commit and CPU model, gave the same ratios to Docker's time within 0.05, except an image load's, which follows the disk (1.31 through a token listener). The regression gate's [`baseline.json`](../test/bench/baseline.json) is unchanged: the medians of three full CI runs of 2026-11-22, on Docker Engine 29.10.0, on three CPU models.
 
-Measured 2026-12-14 (full run) on AMD EPYC 9V74 80-Core Processor, 4 CPUs, 15983 MiB; Linux 7.0.0-1020-azure; Docker 29.10.0 (API 1.57, overlayfs, containerd); go1.27.5; YorvoGate dev (e018b25e7b85).
+Measured 2027-01-01 (full run) on INTEL(R) XEON(R) PLATINUM 8573C, 4 CPUs, 15982 MiB; Linux 7.0.0-1024-azure; Docker 29.10.0 (API 1.57, overlayfs, containerd); go1.27.5; YorvoGate dev (28b6b11a9347).
 
 ### A. Latency, through YorvoGate and straight to Docker
 
 | Request | Listener | Samples | Docker p50 / p99 | Through YorvoGate p50 / p99 | Added (p50) | × Docker's | Gated |
 |---|---|---|---|---|---|---|---|
-| `GET /_ping` | socket | 2000 | 138 µs / 207 µs | 307 µs / 635 µs | 170 µs | 2.23 | yes |
-| `GET /_ping` | token | 2000 | 138 µs / 207 µs | 344 µs / 641 µs | 207 µs | 2.50 | yes |
-| `GET /containers/json` | socket | 2000 | 40.82 ms / 45.47 ms | 41.73 ms / 47.05 ms | 907 µs | 1.02 | no |
-| `GET /containers/json` | token | 2000 | 40.82 ms / 45.47 ms | 41.82 ms / 47.01 ms | 997 µs | 1.02 | no |
-| `GET /containers/{id}/json` | socket | 2000 | 205 µs / 349 µs | 659 µs / 1.13 ms | 454 µs | 3.22 | yes |
-| `GET /containers/{id}/json` | token | 2000 | 205 µs / 349 µs | 697 µs / 1.10 ms | 493 µs | 3.41 | yes |
-| `POST /containers/create` | socket | 500 | 24.68 ms / 193.52 ms | 48.58 ms / 284.68 ms | 23.90 ms | 1.97 | yes |
-| `POST /containers/create` | token | 500 | 24.68 ms / 193.52 ms | 48.62 ms / 293.47 ms | 23.94 ms | 1.97 | yes |
-| `POST /containers/{id}/start` | socket | 500 | 107.99 ms / 388.18 ms | 108.77 ms / 430.23 ms | 776 µs | 1.01 | no |
-| `POST /containers/{id}/start` | token | 500 | 107.99 ms / 388.18 ms | 108.57 ms / 365.01 ms | 576 µs | 1.01 | no |
-| `exec: create, start, read` | socket | 300 | 44.63 ms / 55.69 ms | 46.61 ms / 49.93 ms | 1.98 ms | 1.04 | no |
-| `exec: create, start, read` | token | 300 | 44.63 ms / 55.69 ms | 46.77 ms / 50.89 ms | 2.14 ms | 1.05 | no |
-| `POST /images/load (1 GiB)` | socket | 5 | 8.02 s / 8.62 s | 10.94 s / 11.41 s | 2.93 s | 1.37 | no |
-| `POST /images/load (1 GiB)` | token | 5 | 8.02 s / 8.62 s | 11.45 s / 11.95 s | 3.43 s | 1.43 | no |
-| `GET /images/json` | socket | 20 | 16.17 s / 16.67 s | 16.20 s / 17.14 s | 30.87 ms | 1.00 | no |
-| `GET /images/json` | token | 20 | 16.17 s / 16.67 s | 16.18 s / 16.74 s | 8.45 ms | 1.00 | no |
+| `GET /_ping` | socket | 2000 | 172 µs / 380 µs | 412 µs / 917 µs | 240 µs | 2.40 | yes |
+| `GET /_ping` | token | 2000 | 172 µs / 380 µs | 464 µs / 980 µs | 293 µs | 2.70 | yes |
+| `GET /containers/json` | socket | 2000 | 48.60 ms / 53.11 ms | 49.56 ms / 54.74 ms | 965 µs | 1.02 | no |
+| `GET /containers/json` | token | 2000 | 48.60 ms / 53.11 ms | 49.72 ms / 54.57 ms | 1.12 ms | 1.02 | no |
+| `GET /containers/{id}/json` | socket | 2000 | 264 µs / 492 µs | 885 µs / 1.53 ms | 621 µs | 3.35 | yes |
+| `GET /containers/{id}/json` | token | 2000 | 264 µs / 492 µs | 947 µs / 1.58 ms | 683 µs | 3.59 | yes |
+| `POST /containers/create` | socket | 500 | 37.07 ms / 43.35 ms | 66.49 ms / 75.35 ms | 29.42 ms | 1.79 | yes |
+| `POST /containers/create` | token | 500 | 37.07 ms / 43.35 ms | 65.65 ms / 74.13 ms | 28.59 ms | 1.77 | yes |
+| `POST /containers/{id}/start` | socket | 500 | 118.41 ms / 127.39 ms | 119.89 ms / 130.65 ms | 1.48 ms | 1.01 | no |
+| `POST /containers/{id}/start` | token | 500 | 118.41 ms / 127.39 ms | 120.36 ms / 132.34 ms | 1.95 ms | 1.02 | no |
+| `exec: create, start, read` | socket | 300 | 48.73 ms / 52.58 ms | 51.21 ms / 54.67 ms | 2.49 ms | 1.05 | no |
+| `exec: create, start, read` | token | 300 | 48.73 ms / 52.58 ms | 51.61 ms / 55.46 ms | 2.88 ms | 1.06 | no |
+| `POST /images/load (1 GiB)` | socket | 5 | 9.78 s / 9.82 s | 12.10 s / 12.36 s | 2.32 s | 1.24 | no |
+| `POST /images/load (1 GiB)` | token | 5 | 9.78 s / 9.82 s | 12.11 s / 12.19 s | 2.34 s | 1.24 | no |
+| `GET /images/json` | socket | 20 | 19.32 s / 20.10 s | 19.38 s / 19.69 s | 58.32 ms | 1.00 | no |
+| `GET /images/json` | token | 20 | 19.32 s / 20.10 s | 19.40 s / 19.88 s | 83.17 ms | 1.00 | no |
 
 ### B. Memory, 10 concurrent image lists on a host of 10000 images
 
-10 scopes of 10 images each, 10 lists at once (1 per scope), 10 times. Docker loaded the 10000 images in 743 s.
+10 scopes of 10 images each, 10 lists at once (1 per scope), 10 times. Docker loaded the 10000 images in 794 s.
 
 | | Idle | Peak |
 |---|---|---|
-| Resident memory (VmRSS, VmHWM) | 17 MiB | 34 MiB |
-| Go heap (`go_memstats_heap_alloc_bytes`) | 2.5 MiB | 7.6 MiB |
+| Resident memory (VmRSS, VmHWM) | 17 MiB | 25 MiB |
+| Go heap (`go_memstats_heap_alloc_bytes`) | 2.5 MiB | 7.7 MiB |
 
-A list under that load: p50 93.03 s, p99 94.39 s.
+A list under that load: p50 118.34 s, p99 119.21 s.
 
 ### C. Scaling with scopes
 
 | Scopes per listener | `check` | `serve`, every listener open | Refused request, token listener p50 / p99 | Refused request, scope socket p50 / p99 | Memory once up |
 |---|---|---|---|---|---|
-| 1 | 5.14 ms | 91.86 ms | 175 µs / 562 µs | 144 µs / 384 µs | 16 MiB |
-| 100 | 10.47 ms | 93.81 ms | 187 µs / 694 µs | 158 µs / 798 µs | 23 MiB |
-| 1000 | 51.52 ms | 244.57 ms | 193 µs / 726 µs | 160 µs / 507 µs | 42 MiB |
-| 4000 | 187.96 ms | 480.70 ms | 191 µs / 457 µs | 153 µs / 367 µs | 97 MiB |
-| 10000 | 495.12 ms | 1.19 s | 189 µs / 600 µs | 150 µs / 462 µs | 191 MiB |
+| 1 | 5.35 ms | 92.71 ms | 204 µs / 632 µs | 164 µs / 550 µs | 17 MiB |
+| 100 | 11.96 ms | 112.98 ms | 211 µs / 967 µs | 176 µs / 1.12 ms | 24 MiB |
+| 1000 | 61.15 ms | 215.79 ms | 213 µs / 894 µs | 170 µs / 798 µs | 45 MiB |
+| 4000 | 228.18 ms | 586.66 ms | 209 µs / 675 µs | 166 µs / 437 µs | 107 MiB |
+| 10000 | 565.74 ms | 1.38 s | 205 µs / 946 µs | 162 µs / 996 µs | 188 MiB |
 
-At 10000 scopes, a changed scope file was in effect 3.08 s after it was written (scope status, asked with its SHA-256).
+At 10000 scopes, a changed scope file was in effect 3.98 s after it was written (scope status, asked with its SHA-256).
 
 ## What the numbers say
 
-- **Most requests cost Docker's time, not the gate's.** A container list, a start and an exec are within 5% of Docker's own time: Docker's work hides the gate's check. On a host of 10,000 images, a scope's image list takes about 16.2 s through the gate and straight to Docker alike; nearly all of it is Docker building its whole list.
-- **The quick requests show the gate most.** `_ping` and a container inspect take Docker about 138 µs and 205 µs, and the gate adds 170 to 490 µs to them: 2.2 to 3.4 × Docker's time, but still under a millisecond.
-- **A create costs the most: the gate adds about 24 ms to it, for 2 × Docker's time.** Before Docker gets a create, the gate looks up what its body names, one call to Docker after another:
+- **Most requests cost Docker's time, not the gate's.** A container list, a start and an exec are within 6% of Docker's own time: Docker's work hides the gate's check. On a host of 10,000 images, a scope's image list takes about 19.4 s through the gate and straight to Docker alike; nearly all of it is Docker building its whole list.
+- **The quick requests show the gate most.** `_ping` and a container inspect take Docker about 172 µs and 264 µs, and the gate adds 240 to 680 µs to them: 2.4 to 3.6 × Docker's time, but still under a millisecond.
+- **A create costs the most: the gate adds about 29 ms to it, for 1.8 × Docker's time.** Before Docker gets a create, the gate looks up what its body names, one call to Docker after another:
   - **the image,** by an image inspect. This is most of the added time. On the containerd image store, Docker works out an image's sizes for every inspect, which takes much longer than the other lookups. On one test machine the inspect took 370 ms of the 406 ms the gate added, against about 25 ms for each of the others.
   - **the container's name,** so a scope can't take one already in use;
   - **the networks and volumes** it would attach.
 
   The image lookup is the security check, and it can't be left out. Docker accepts an image ID prefix as short as four characters, so the gate resolves every image reference to its ID, refuses an image without a name the scope may use, and pins the create to that ID. There's no cheaper call: an image list filtered to one reference costs Docker about as much as the inspect. What a create costs through the gate therefore follows what an image inspect costs the host's Docker.
 
-  For a site that's recreated a few times a day, the extra time is lost in the start that follows (a start is 109 ms here). A Compose project that creates many containers at once waits that long for each.
-- **An image load waits for the disk.** The gate keeps a scope's archive in [the image spool](configuration.md#the-image-spool) and checks it whole before Docker gets any of it, so a 1 GiB load took 3.4 s longer through a token listener and 2.9 s longer through a scope's socket in this run (1.43 and 1.37 × Docker's time, 5 loads each): the disk's time to write the archive and read it again. It follows the disk: on CI's runners it ranged from 0.08 s to 3.4 s.
-- **Memory follows the scopes' lists, not the host's.** With 10 image lists at once on a host of 10,000 images, the gate peaked at 34 MiB of resident memory (7.6 MiB of heap), from 17 MiB idle. It reads Docker's list one image at a time and passes on only the scope's.
-- **The number of scopes barely moves a request.** A refused request takes 0.18 ms at 1 scope and 0.19 ms at 10,000, on a token listener (0.14 and 0.15 ms on a scope's socket). Loading the scopes is what grows: `check` takes 495 ms at 10,000 scopes, `serve` is ready in 1.2 s, and a changed scope file is in effect 3.1 s after it's written, the 2-second scan included.
+  For a site that's recreated a few times a day, the extra time is lost in the start that follows (a start is 120 ms here). A Compose project that creates many containers at once waits that long for each.
+- **An image load waits for the disk.** The gate keeps a scope's archive in [the image spool](configuration.md#the-image-spool) and checks it whole before Docker gets any of it, so a 1 GiB load took 2.3 s longer in this run, through a token listener and a scope's socket alike (1.24 × Docker's time, 5 loads each): the disk's time to write the archive and read it again. It follows the disk: on CI's runners it ranged from 0.08 s to 3.4 s.
+- **Memory follows the scopes' lists, not the host's.** With 10 image lists at once on a host of 10,000 images, the gate peaked at 25 MiB of resident memory (7.7 MiB of heap), from 17 MiB idle. It reads Docker's list one image at a time and passes on only the scope's.
+- **The number of scopes barely moves a request.** A refused request takes about 0.20 ms on a token listener and 0.16 ms on a scope's socket, at 1 scope and at 10,000 alike. Loading the scopes is what grows: `check` takes 566 ms at 10,000 scopes, `serve` is ready in 1.4 s, and a changed scope file is in effect 4.0 s after it's written, the 2-second scan included.
 
 ## The regression gate
 

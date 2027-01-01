@@ -4,44 +4,33 @@ All notable changes to YorvoGate. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
-## [1.0.0-rc.3] - 2026-12-30
+## [1.0.0] - 2027-01-02
 
-The third release candidate of 1.0.0, to try 1.0 on real hosts before 1.0.0. It isn't for production. It fixes security flaws in 1.0.0-rc.2 and rc.1 (below, and the advisories [GHSA-m328-8jcm-xfv6](https://github.com/yorvolabs/yorvogate/security/advisories/GHSA-m328-8jcm-xfv6) and [GHSA-9c7v-w287-hxv6](https://github.com/yorvolabs/yorvogate/security/advisories/GHSA-9c7v-w287-hxv6)), and refuses two kinds of request that 1.0.0-rc.2 took (below). Before you update: if a scope's networks name their subnet and its file has no `subnets`, add them there. Nothing else in the configuration, the scope files or the state file changes.
-
-### Security
-
-- **A scope could have Docker load images under names its policy never checked** (1.0.0-rc.2, rc.1, and 0.5.3 and earlier, [GHSA-m328-8jcm-xfv6](https://github.com/yorvolabs/yorvogate/security/advisories/GHSA-m328-8jcm-xfv6)). `image.load` knew a zstd archive only by its usual first bytes. Docker also takes one that starts with a skippable frame, and such an archive could be made to look to YorvoGate like an empty tar, with no names to check. So a scope could replace any image name on the host, another scope's included, and the next container created from that name ran the scope's image. An image used by its digest wasn't affected. This isn't the flaw 0.5.1 fixed: it uses no link.
-- **A scope whose file has no `subnets` could take over the host's routes** (1.0.0-rc.2, rc.1, and 0.5.3 and earlier, [GHSA-9c7v-w287-hxv6](https://github.com/yorvolabs/yorvogate/security/advisories/GHSA-9c7v-w287-hxv6)). YorvoGate let it name any subnet for a network, and Docker routes the host's own traffic for a network's subnet to that network. So a scope could cut the host and other scopes off from those addresses, and receive and answer the host's requests to them. Scopes whose file lists `subnets` weren't affected.
-
-What each fix refuses, and what to check after the update, is below.
-
-### Breaking (security)
-
-- `image.load` takes only an archive that is certainly a tar, plain or compressed with gzip or bzip2, to its last byte (`load.invalid`). It refuses one whose first entry's name doesn't start with printable characters, one in a tar format older than POSIX's (`tar --format=v7`), one with no entries, and one with data after its end. What `docker save` and BuildKit write is taken as before. This does not undo an earlier load: a name a past `image.load` already gave on the host stays. With untrusted scopes, check (or pull again) any image names outside the scopes' own namespaces.
-- A scope whose file has no `subnets` can't name its networks' addresses: a network create with a subnet, an address range, a gateway or an auxiliary address is refused (`policy.network`), and Docker picks from its own pools. If a scope's networks name a subnet (`docker network create --subnet`, or `ipam` in a Compose file), list the ranges it may use in its file's `subnets`. Each network it creates then names a subnet inside them. This does not change a network already created: one made earlier on a named subnet keeps its bridge and its host route. List your scopes' networks and remove those whose subnet you didn't assign.
-
-### Added
-
-- An [install guide](https://github.com/yorvolabs/yorvogate/blob/v1.0.0-rc.3/docs/installation.md): from the signature to a client that works, with one request that's allowed and one that's refused, for the image and for the binary as a systemd service. It has systemd make the sockets' folder at each boot, since `/run` is emptied then. [An AI agent's Docker socket](https://github.com/yorvolabs/yorvogate/blob/v1.0.0-rc.3/docs/agents.md#an-agent-on-the-host) shows the same for each agent's folder.
-
-## [1.0.0-rc.2] - 2026-12-25
-
-The second release candidate of 1.0.0, to try 1.0 on real hosts before 1.0.0. It isn't for production. It refuses requests, configurations and scope files that 1.0.0-rc.1 and 0.5.3 took, so before you update:
+YorvoGate 1.0: the stable promise. What it reads, gives and answers holds for every 1.x release: you can update and roll back within 1.x without changing your files, your scripts or what you match on ([what every 1.x keeps](https://github.com/yorvolabs/yorvogate/blob/v1.0.0/docs/compatibility.md)). It refuses requests, configurations and scope files that 0.5.4 takes, so before you update from 0.5.4:
 
 1. List your approvers in `admin.approver_uids` if you use `approvable`. Without it, only root may approve.
 2. Run the new `yorvogate check --docker` on your configuration, beside the running YorvoGate. It names what's refused at load, and each container that won't start again because of its networks.
 3. Give scripts that shorten object IDs at least 12 digits, and make every builder run as a numeric user.
 4. If a scope is removed at its expiry, stop any container that needs over 10 seconds to end before then.
 
-What every 1.x keeps is fixed at 1.0.0, not at 1.0.0-rc.1 as that candidate's notes said ([compatibility](https://github.com/yorvolabs/yorvogate/blob/v1.0.0-rc.2/docs/compatibility.md)). This section lists every change since 1.0.0-rc.1.
+From 0.5.3 or earlier, also: if a scope's networks name their subnet and its file has no `subnets`, add them there.
+
+0.5 reaches its end of life on 2 March 2027 ([supported versions](https://github.com/yorvolabs/yorvogate/blob/v1.0.0/SECURITY.md#supported-versions)). This section lists every change since 0.5.2. [0.5.3](https://github.com/yorvolabs/yorvogate/releases/tag/v0.5.3) and [0.5.4](https://github.com/yorvolabs/yorvogate/releases/tag/v0.5.4) have some of them, as the entries say. Its notes include those of 1.0.0-rc.1, rc.2 and rc.3, which it replaces.
+
+### Security
+
+Both are fixed in 0.5.4 too. Breaking (security) lists everything 1.0.0 refuses for security. Only the entries that say so are in 0.5.4 too.
+
+- **A scope could have Docker load images under names its policy never checked** (0.5.3 and earlier, [GHSA-m328-8jcm-xfv6](https://github.com/yorvolabs/yorvogate/security/advisories/GHSA-m328-8jcm-xfv6)). `image.load` knew a zstd archive only by its usual first bytes. Docker also takes one that starts with a skippable frame, and such an archive could be made to look to YorvoGate like an empty tar, with no names to check. So a scope could replace any image name on the host, another scope's included, and the next container created from that name ran the scope's image. An image used by its digest wasn't affected. This isn't the flaw 0.5.1 fixed: it uses no link.
+- **A scope whose file has no `subnets` could take over the host's routes** (0.5.3 and earlier, [GHSA-9c7v-w287-hxv6](https://github.com/yorvolabs/yorvogate/security/advisories/GHSA-9c7v-w287-hxv6)). YorvoGate let it name any subnet for a network, and Docker routes the host's own traffic for a network's subnet to that network. So a scope could cut the host and other scopes off from those addresses, and receive and answer the host's requests to them. Scopes whose file lists `subnets` weren't affected.
+
+What each fix refuses, and what to check after the update, is under Breaking (security).
 
 ### Breaking (security)
 
 - Asks are seen and answered only by the users in the new `admin.approver_uids`, and by root alone when it isn't set. Until now, whoever could connect to the admin socket could. If you use `approvable`, list your approvers' user IDs. The configuration loads either way, and `yorvogate check` says who may approve. The image runs as user 65532, so `yorvogate approvals` inside its container is refused until you list 65532 (then anyone who can exec into the container can approve) or run the command on the host as root.
-- A container create, or a network connect, whose hostname on a shared network isn't one of the scope's names or its aliases there is refused (`policy.network`). Leave the hostname unset, or use a name under the scope's prefixes.
-- Starting, restarting, unpausing, attaching to, exec'ing in, copying to or from, exporting or listing the processes of one of a scope's containers that has what the scope may not have is refused (`scope.container-host-access`), and so is a create that joins its namespaces or volumes. Recreate such a container through the scope's listener.
 - A scope names a container, a network or an image by its whole name, its whole ID or at least 12 digits of its ID, as `docker ps` prints it. Fewer digits are answered as an object that doesn't exist (`scope.not-found`). Scripts that shorten IDs further must use 12 digits.
-- A list's or a prune's filters are checked, and one YorvoGate doesn't list is refused (`query.invalid`). `before` and `since` take the scope's own containers, or images it may inspect; `ancestor` takes images it may inspect, and lists nothing for another; a container list's `id` takes at least 12 digits ([filters](https://github.com/yorvolabs/yorvogate/blob/v1.0.0-rc.2/docs/configuration.md#filters)).
+- A list's or a prune's filters are checked, and one YorvoGate doesn't list is refused (`query.invalid`). `before` and `since` take the scope's own containers, or images it may inspect; `ancestor` takes images it may inspect, and lists nothing for another; a container list's `id` takes at least 12 digits ([filters](https://github.com/yorvolabs/yorvogate/blob/v1.0.0/docs/configuration.md#filters)).
 - What a scope gets of a network's inspection, and of an image's inspection and list, is an allow-list of fields. A network's has no `Status`, `Services` or `Peers`. An image's inspection has no `Metadata` (`LastTagTime`). An image's `Containers` and `SharedSize` are `-1`, its manifests list no containers, and names the scope may not see are left out of every field.
 - A body with a `null` in a list of objects (`"Ulimits": [null]`) is refused (`body.invalid`), naming its place.
 - Starting, restarting or unpausing a container that has on its networks what its scope may not have now is refused (`policy.network`), and so is a create that joins its network: a network that isn't the scope's, or an alias, address, hostname or name on a shared network that isn't. Recreate the container. `check --docker` warns of each one before you update, and the scope status lists them (`withdrawn`).
@@ -53,23 +42,31 @@ What every 1.x keeps is fixed at 1.0.0, not at 1.0.0-rc.1 as that candidate's no
 - A create with a bind that relabels a volume Docker would create (`-v new:/path:z`) is refused (`policy.mount`). Create the volume first.
 - A filter that names objects (`ancestor`, `before`, `since`) takes at most 100 values.
 - A builder must run as a numeric user from 1 to 2147483647 (`1000:1000`, as BuildKit's rootless image does). A builder whose user is a name is refused (`policy.builder`): give it the user's ID.
+- `image.load` takes only an archive that is certainly a tar, plain or compressed with gzip or bzip2, to its last byte (`load.invalid`). It refuses one whose first entry's name doesn't start with printable characters, one in a tar format older than POSIX's (`tar --format=v7`), one with no entries, and one with data after its end. What `docker save` and BuildKit write is taken as before. This does not undo an earlier load: a name a past `image.load` already gave on the host stays. With untrusted scopes, check (or pull again) any image names outside the scopes' own namespaces. 0.5.4 already does this.
+- A scope whose file has no `subnets` can't name its networks' addresses: a network create with a subnet, an address range, a gateway or an auxiliary address is refused (`policy.network`), and Docker picks from its own pools. If a scope's networks name a subnet (`docker network create --subnet`, or `ipam` in a Compose file), list the ranges it may use in its file's `subnets`. Each network it creates then names a subnet inside them. This does not change a network already created: one made earlier on a named subnet keeps its bridge and its host route. List your scopes' networks and remove those whose subnet you didn't assign. 0.5.4 already does this.
+- A container create, or a network connect, whose hostname on a shared network isn't one of the scope's names or its aliases there is refused (`policy.network`). Leave the hostname unset, or use a name under the scope's prefixes. 0.5.3 already does this.
+- Starting, restarting, unpausing, attaching to, exec'ing in, copying to or from, exporting or listing the processes of one of a scope's containers that has what the scope may not have is refused (`scope.container-host-access`), and so is a create that joins its namespaces or volumes. Recreate such a container through the scope's listener. 0.5.3 does this too; what 1.0.0 adds is in the entries above and under Changed.
 
 ### Added
 
-- The [scope status](https://github.com/yorvolabs/yorvogate/blob/v1.0.0-rc.2/docs/configuration.md#scope-status) gives `socket_error` when a loaded scope's socket couldn't be opened, and a request that waits doesn't match until it is.
+- [docs/compatibility.md](https://github.com/yorvolabs/yorvogate/blob/v1.0.0/docs/compatibility.md): what every 1.x keeps from 1.0, namely the configuration, scope and state file formats, what YorvoGate gives, its own endpoint, reason codes and their HTTP statuses, the command line, metrics, the admin listener's endpoints, the webhook's headers, every setting's default and bounds, what a trusted listener's `allow` covers, and the Docker API versions; the one exception, for security fixes; and what isn't covered. Tests hold each part to what 1.0 has. SECURITY.md says how long a 1.x minor, and a long-term support minor, gets security fixes.
+- A field left out of the configuration means in every 1.x what it means in 1.0. For example, a unix socket with no `socket_group` is mode `0660` and has the group a new file in its folder gets (YorvoGate's own, or the folder's where the folder is set-group-ID), and a test holds that for the admin listener, a trusted listener and a scope's socket.
+- A configuration key deprecated in a 1.x is named by `yorvogate check` and in the log of each load, and works until 2.0. None is deprecated.
+- An [install guide](https://github.com/yorvolabs/yorvogate/blob/v1.0.0/docs/installation.md): from the signature to a client that works, with one request that's allowed and one that's refused, for the image and for the binary as a systemd service. It has systemd make the sockets' folder at each boot, since `/run` is emptied then. [An AI agent's Docker socket](https://github.com/yorvolabs/yorvogate/blob/v1.0.0/docs/agents.md#an-agent-on-the-host) shows the same for each agent's folder.
+- The [scope status](https://github.com/yorvolabs/yorvogate/blob/v1.0.0/docs/configuration.md#scope-status) gives `socket_error` when a loaded scope's socket couldn't be opened, and a request that waits doesn't match until it is.
 - `yorvogate check` and the log at the start warn of a configuration file, a scopes folder or a `scope_sockets` folder that every user on the host can write.
 - `/readyz` has `degraded`: scopes whose sockets couldn't be opened, and a state file that can't be read or written. YorvoGate stays ready. The metrics `yorvogate_scope_sockets_failed` and `yorvogate_state_file_ok` say the same.
 - The scope status has `withdrawn`: the scope's own containers that have on their networks what it may not have now. `taken` also lists the hostnames and aliases that other owners' containers have on the scope's shared networks (kinds `hostname` and `alias`, with their `network`), and compares names in any case.
 
 ### Changed
 
-- **Breaking:** a removal at expiry gives a scope's containers 30 seconds in all to stop, 8 at a time, and then kills the rest ([removal at expiry](https://github.com/yorvolabs/yorvogate/blob/v1.0.0-rc.2/docs/configuration.md#removal-at-expiry)). Each had 10 seconds, one after another, so a scope with many ran on long past its expiry. Stop a container that needs longer before its scope expires.
+- **Breaking:** a removal at expiry gives a scope's containers 30 seconds in all to stop, 8 at a time, and then kills the rest ([removal at expiry](https://github.com/yorvolabs/yorvogate/blob/v1.0.0/docs/configuration.md#removal-at-expiry)). Each had 10 seconds, one after another, so a scope with many ran on long past its expiry. Stop a container that needs longer before its scope expires.
 - **Breaking:** a restriction written with nothing in it (`[]`, `""`, or no value) is refused: a scope file's `certificates`, `peer_uids`, `egress`, `expires` and a token's `expires`, and a listener's `clients`, `pulls.registries`, `tls.client_ca` and `containers.egress`. It let more through, as leaving it out does: every certificate, or a scope that never expires. An item with no value in any list of the configuration is refused too, where it was dropped. Give it a value, or leave the setting out.
 - **Breaking:** an `admin.socket_group` that isn't a group's name or number is refused at load, as a listener's is.
 - **Breaking:** a listener's `address` or `admin.address` in a `scope_sockets` folder, or under it, is refused at load: a scope of that socket's name could take its place. Move the socket to a folder of its own.
 - **Breaking:** one scope name with two different owners in two listeners' folders is refused, where it was one scope with both files' names. The file whose owner the scope had keeps working. Give one of them another name.
 - **Breaking:** a command line with an argument or a flag its command doesn't take (`serve --docker`, `check file.yaml`) is a usage error, exit 2, where it was ignored. A wrong `approvals` subcommand exits 2, not 1.
-- What every 1.x keeps ([compatibility](https://github.com/yorvolabs/yorvogate/blob/v1.0.0-rc.2/docs/compatibility.md)) is fixed at 1.0.0, not at 1.0.0-rc.1: a candidate may still change it, and its release says what changed. It now also covers each reason code's HTTP statuses, the admin listener's endpoints, the webhook's headers, every setting's default and bounds, and what a trusted listener's `allow` covers.
+- A state file with fields this build doesn't know, which a later release added, is read and kept: YorvoGate keeps the claims it knows, writes the other fields back as they were, and names them once in the log (`state file`, `kept`). Before, such a file held nothing.
 - A command's `--help` lists only the flags that command takes.
 - A create of a container, a network or a volume that a scope sent goes on until Docker answers it, also when its client goes, and counts in `limits.requests` until then.
 - After a start, a removal at expiry says `removed` 30 seconds later at the earliest. Nothing to do, unless a script waits for it for less.
@@ -85,6 +82,7 @@ What every 1.x keeps is fixed at 1.0.0, not at 1.0.0-rc.1 as that candidate's no
 - A container made elsewhere is refused for the volumes it mounts, as Docker reports them, and for any `/proc` or `/sys` path that every Docker masks and it doesn't. The refusal no longer says who made the container.
 - A release's image is signed in a job of its own, which runs only cosign: the job that builds and scans the image can't sign. The image is built with BuildKit pinned by digest and without QEMU, whose installer ran privileged. The signature's identity, and how you check it, stay the same.
 - The Release workflow refuses a tag that was signed under another version's name.
+- The Release workflow refuses a 1.x tag whose commit doesn't come after `v1.0.0`'s, since 1.0's contract files are held to that tag.
 
 ### Fixed
 
@@ -115,21 +113,6 @@ What every 1.x keeps is fixed at 1.0.0, not at 1.0.0-rc.1 as that candidate's no
 - A volume that Docker creates for a bind (`docker run -v name:/path`) carries the scope's owner label, as one it creates for a mount does. Before, it was no one's: the scope couldn't mount it again, inspect it or remove it. One made that way earlier stays unlabeled: remove it through a trusted listener or Docker itself.
 - A scope's request to upgrade a stream to a protocol other than the one Docker switches to (`tcp`, or `websocket` for `attach/ws`) is refused with `400 stream.upgrade-only`. Before, it was answered `502 daemon.unreachable`, and logged and counted as Docker not answering.
 - A request whose client goes before Docker answers is no longer logged and counted as Docker not answering, and that log line now says the request's `endpoint` and `scope`. So when Docker hangs and clients give up first, there's no such line: `/readyz` shows a Docker that answers nothing, but not one that hangs on some requests only.
-
-## [1.0.0-rc.1] - 2026-12-16
-
-A release candidate of 1.0.0, to try 1.0 on real hosts before 1.0.0. It isn't for production. From 1.0, what YorvoGate reads, gives and answers holds for every 1.x release: you can update and roll back within 1.x without changing your files, your scripts or what you match on ([what every 1.x keeps](https://github.com/yorvolabs/yorvogate/blob/v1.0.0-rc.1/docs/compatibility.md)). From 0.5.2, update without changes: it reads 0.5.2's configuration, scope files and state file, and refuses nothing that 0.5.2 allows.
-
-### Added
-
-- [docs/compatibility.md](https://github.com/yorvolabs/yorvogate/blob/v1.0.0-rc.1/docs/compatibility.md): what every 1.x keeps from 1.0, namely the configuration, scope and state file formats, what YorvoGate gives, its own endpoint, reason codes, the command line, metrics and the Docker API versions; the one exception, for security fixes; and what isn't covered. Tests hold each part to what 1.0 has. SECURITY.md says how long a 1.x minor, and a long-term support minor, gets security fixes.
-- A field left out of the configuration means in every 1.x what it means in 1.0. For example, a unix socket with no `socket_group` is mode `0660` and has the group a new file in its folder gets (YorvoGate's own, or the folder's where the folder is set-group-ID), and a test holds that for the admin listener, a trusted listener and a scope's socket.
-- A configuration key deprecated in a 1.x is named by `yorvogate check` and in the log of each load, and works until 2.0. None is deprecated.
-- From 1.x on, the Release workflow refuses a tag whose commit doesn't come after `v1.0.0-rc.1`'s, since 1.0's contract files are held to that tag: every 1.x release follows a 1.0 candidate.
-
-### Changed
-
-- A state file with fields this build doesn't know, which a later release added, is read and kept: YorvoGate keeps the claims it knows, writes the other fields back as they were, and names them once in the log (`state file`, `kept`). Before, such a file held nothing.
 
 ## [0.5.2] - 2026-12-15
 
@@ -409,10 +392,8 @@ The first release.
 - **Every decision logged** as JSON; every refusal a Docker-style error that says why.
 - **Releases:** an image for x86_64 and arm64 (static, on distroless, as a user without privileges), with its SBOM and build provenance; reproducible binaries with signed checksums. The image of this release isn't signed: image signatures start with 0.2.0.
 
-[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v1.0.0-rc.3...HEAD
-[1.0.0-rc.3]: https://github.com/yorvolabs/yorvogate/compare/v1.0.0-rc.2...v1.0.0-rc.3
-[1.0.0-rc.2]: https://github.com/yorvolabs/yorvogate/compare/v1.0.0-rc.1...v1.0.0-rc.2
-[1.0.0-rc.1]: https://github.com/yorvolabs/yorvogate/compare/v0.5.2...v1.0.0-rc.1
+[Unreleased]: https://github.com/yorvolabs/yorvogate/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/yorvolabs/yorvogate/compare/v0.5.2...v1.0.0
 [0.5.2]: https://github.com/yorvolabs/yorvogate/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/yorvolabs/yorvogate/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/yorvolabs/yorvogate/compare/v0.4.0...v0.5.0
