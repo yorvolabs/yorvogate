@@ -17,12 +17,14 @@ import (
 	"testing"
 	"time"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/yorvolabs/yorvogate/internal/config"
 	"github.com/yorvolabs/yorvogate/internal/scope"
 )
 
 // The documents whose examples must be what YorvoGate accepts
-var documents = []string{"../../README.md", "../../docs/installation.md", "../../docs/configuration.md", "../../docs/threat-model.md", "../../docs/agents.md"}
+var documents = []string{"../../README.md", "../../docs/installation.md", "../../docs/configuration.md", "../../docs/threat-model.md", "../../docs/agents.md", "../../docs/troubleshooting.md", "../../docs/upgrading.md"}
 
 var fence = regexp.MustCompile("(?ms)^```(yaml|json)\n(.*?)^```")
 
@@ -58,6 +60,46 @@ func examples(t *testing.T) (configs, scopes map[string]string) {
 	}
 
 	return configs, scopes
+}
+
+// The quick start's Compose file carries a configuration and a scope file of its own: "yorvogate
+// check" passes them, and its image is a release.
+func TestTheQuickStartIsValid(t *testing.T) {
+	content, err := os.ReadFile("../../examples/try/compose.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var compose struct {
+		Services map[string]struct {
+			Image string `yaml:"image"`
+		} `yaml:"services"`
+		Configs map[string]struct {
+			Content string `yaml:"content"`
+		} `yaml:"configs"`
+	}
+	if err := yaml.Unmarshal(content, &compose); err != nil {
+		t.Fatal(err)
+	}
+
+	if image := compose.Services["gate"].Image; !regexp.MustCompile(`^ghcr\.io/yorvolabs/yorvogate:\d+\.\d+\.\d+$`).MatchString(image) {
+		t.Errorf("the gate's image is %q, not a release", image)
+	}
+
+	dir := t.TempDir()
+	scopes := filepath.Join(dir, "scopes")
+	_ = os.Mkdir(scopes, 0o700)
+	_ = os.WriteFile(filepath.Join(scopes, "jane.json"), []byte(compose.Configs["jane"].Content), 0o600)
+
+	gate := strings.ReplaceAll(compose.Configs["gate"].Content, "/etc/yorvogate/scopes", scopes)
+	gate = strings.ReplaceAll(gate, "/run/yorvogate", dir)
+	path := filepath.Join(dir, "yorvogate.yaml")
+	_ = os.WriteFile(path, []byte(gate), 0o600)
+
+	var out, errs bytes.Buffer
+	if code := run([]string{"check", "--config", path}, &out, &errs); code != 0 || !strings.Contains(out.String(), "ok, 1 scopes") {
+		t.Errorf("%s %s", out.String(), errs.String())
+	}
 }
 
 // A scopes folder the example names that this host doesn't have: about the host, not the example
